@@ -113,3 +113,38 @@ def test_checklist_orders_alerts_first_and_numbers_items():
     assert {item.category for item in items} >= {"ALLERGY", "MEDICATION", "VITAL_LAB"}
     assert any(item.item == "Augmentin (amoxicillin)" for item in items)
     assert next(item for item in items if item.category == "VITAL_LAB").priority == "CRITICAL"
+
+
+def test_cloud_logging_formatter_emits_structured_json_without_exception_text():
+    import json
+    import logging
+
+    from app.config import CloudLoggingFormatter
+
+    try:
+        raise ValueError("patient Ramesh, warfarin 5mg")  # must never reach the log line
+    except ValueError:
+        import sys
+
+        record = logging.LogRecord(
+            "medbridge", logging.ERROR, __file__, 7, "Gemini failed: %s", ("Timeout",), sys.exc_info()
+        )
+    entry = json.loads(CloudLoggingFormatter().format(record))
+    assert entry["severity"] == "ERROR"
+    assert entry["message"] == "Gemini failed: Timeout"
+    assert entry["error_type"] == "ValueError"
+    assert "warfarin" not in json.dumps(entry)
+    assert entry["logging.googleapis.com/sourceLocation"]["line"] == 7
+
+
+def test_configure_logging_switches_to_json(monkeypatch):
+    import logging
+
+    from app.config import CloudLoggingFormatter, configure_logging
+
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    configure_logging()
+    assert isinstance(logging.getLogger().handlers[0].formatter, CloudLoggingFormatter)
+    monkeypatch.setenv("LOG_FORMAT", "text")
+    configure_logging()
+    assert not isinstance(logging.getLogger().handlers[0].formatter, CloudLoggingFormatter)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -15,7 +16,38 @@ BASE_DIR: Final = Path(__file__).resolve().parent.parent
 # Real environment variables (Cloud Run / Render secrets) always take precedence.
 load_dotenv(BASE_DIR / ".env", override=False)
 
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
+
+class CloudLoggingFormatter(logging.Formatter):
+    """One JSON object per line in the Google Cloud Logging structured format (``severity`` + ``message``).
+
+    Cloud Run (and any Google Cloud log agent) parses these lines into structured entries with the right
+    severity, so warnings and errors can be filtered and alerted on in Cloud Logging.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Serialise the record; exception details are reduced to their type to avoid logging patient text."""
+        entry = {
+            "severity": record.levelname,
+            "message": record.getMessage(),
+            "logger": record.name,
+            "logging.googleapis.com/sourceLocation": {"file": record.pathname, "line": record.lineno},
+        }
+        if record.exc_info and record.exc_info[0] is not None:
+            entry["error_type"] = record.exc_info[0].__name__
+        return json.dumps(entry, ensure_ascii=False)
+
+
+def configure_logging() -> None:
+    """Use Cloud Logging JSON lines when LOG_FORMAT=json (the container default), plain text otherwise."""
+    handler = logging.StreamHandler()
+    if os.getenv("LOG_FORMAT", "text").lower() == "json":
+        handler.setFormatter(CloudLoggingFormatter())
+    else:
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), handlers=[handler], force=True)
+
+
+configure_logging()
 logger: Final = logging.getLogger("medbridge")
 
 FRONTEND_OUT_DIR: Final = BASE_DIR / "frontend" / "out"

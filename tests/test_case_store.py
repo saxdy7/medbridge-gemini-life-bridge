@@ -138,8 +138,31 @@ def test_firestore_store_round_trip_with_ttl_field():
         later = await store.save({"a": 1}, ttl_seconds=10)
         clock.now += 11
         assert await store.get(later.case_id) is None  # expired even before TTL cleanup
+        assert later.case_id not in fake.collections[cs.FIRESTORE_COLLECTION].docs  # and deleted on read
 
     asyncio.run(scenario())
+
+
+def test_firestore_client_kwargs_use_adc_without_key(monkeypatch):
+    monkeypatch.delenv("FIRESTORE_CREDENTIALS_JSON", raising=False)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "demo-project")
+    assert cs.firestore_client_kwargs() == {"project": "demo-project"}
+
+
+def test_firestore_client_kwargs_load_service_account_key(monkeypatch):
+    from google.oauth2 import service_account
+
+    captured = {}
+
+    def fake_from_info(info):
+        captured.update(info)
+        return "creds"
+
+    monkeypatch.setattr(service_account.Credentials, "from_service_account_info", staticmethod(fake_from_info))
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.setenv("FIRESTORE_CREDENTIALS_JSON", '{"type": "service_account", "project_id": "key-project"}')
+    assert cs.firestore_client_kwargs() == {"project": "key-project", "credentials": "creds"}
+    assert captured["type"] == "service_account"
 
 
 def test_build_case_store_defaults_to_memory(monkeypatch):

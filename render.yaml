@@ -17,6 +17,10 @@ services:
       - key: SESSION_SECRET
         generateValue: true # stable HMAC secret for confirmation tokens
       - key: CASE_STORE
-        value: memory # opt-in saved handoffs; set to "firestore" on Google Cloud Run
+        value: firestore # opt-in saved handoffs in Google Cloud Firestore (falls back to memory if unavailable)
+      - key: GOOGLE_CLOUD_PROJECT
+        value: gen-lang-client-0356056225
+      - key: FIRESTORE_CREDENTIALS_JSON
+        sync: false # Firestore-only service-account key (roles/datastore.user), entered in the dashboard
       - key: CASE_TTL_HOURS
         value: "24"

@@ -1,0 +1,39 @@
+# Google Cloud Build: build the image, push it to Artifact Registry and deploy it to Cloud Run.
+# Run: gcloud builds submit --config cloudbuild.yaml --substitutions=_REGION=asia-south1
+substitutions:
+  _REGION: asia-south1
+  _SERVICE: medbridge
+  _REPO: medbridge
+  _IMAGE: ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${BUILD_ID}
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_IMAGE}", "."]
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_IMAGE}"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_IMAGE}
+      - --region=${_REGION}
+      - --allow-unauthenticated
+      - --memory=512Mi
+      - --cpu=1
+      - --max-instances=5
+      - --session-affinity
+      - --set-secrets=GEMINI_API_KEY=gemini-api-key:latest,SESSION_SECRET=medbridge-session-secret:latest
+      - --set-env-vars=CASE_STORE=firestore,CASE_TTL_HOURS=24,GOOGLE_CLOUD_PROJECT=${PROJECT_ID}
+
+images:
+  - ${_IMAGE}
+
+options:
+  logging: CLOUD_LOGGING_ONLY

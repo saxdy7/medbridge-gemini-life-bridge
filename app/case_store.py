@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -177,6 +178,8 @@ class FirestoreCaseStore:
             return None
         data = snapshot.to_dict() or {}
         if data["expires_at"].timestamp() <= self._clock():
+            # Expired: delete now so data never outlives its TTL, even where the TTL policy is unavailable.
+            await self._collection.document(case_id).delete()
             return None
         return data
 
@@ -210,6 +213,23 @@ def ttl_seconds_from_env() -> int:
     return int(min(max(hours * 3600, 300), MAX_TTL_SECONDS))
 
 
+def firestore_client_kwargs() -> dict[str, Any]:
+    """Build Firestore client arguments from the environment.
+
+    On Cloud Run the runtime service account is used automatically (Application Default Credentials).
+    Elsewhere (e.g. Render) ``FIRESTORE_CREDENTIALS_JSON`` holds a Firestore-only service-account key.
+    """
+    kwargs: dict[str, Any] = {"project": os.getenv("GOOGLE_CLOUD_PROJECT") or None}
+    raw_key = os.getenv("FIRESTORE_CREDENTIALS_JSON", "").strip()
+    if raw_key:
+        from google.oauth2 import service_account  # noqa: PLC0415
+
+        info = json.loads(raw_key)
+        kwargs["credentials"] = service_account.Credentials.from_service_account_info(info)  # type: ignore[no-untyped-call]  # google-auth ships without type hints
+        kwargs["project"] = kwargs["project"] or info.get("project_id")
+    return kwargs
+
+
 def build_case_store() -> CaseStore:
     """Firestore when CASE_STORE=firestore (and the client loads), otherwise in-memory."""
     if os.getenv("CASE_STORE", "memory").strip().lower() == "firestore":
@@ -217,8 +237,7 @@ def build_case_store() -> CaseStore:
             # Lazy import: the Firestore SDK is only loaded when that backend is configured.
             from google.cloud import firestore  # noqa: PLC0415
 
-            client = firestore.AsyncClient(project=os.getenv("GOOGLE_CLOUD_PROJECT") or None)
-            return FirestoreCaseStore(client)
+            return FirestoreCaseStore(firestore.AsyncClient(**firestore_client_kwargs()))
         except Exception as exc:  # pragma: no cover - depends on cloud credentials
             logger.warning("Firestore unavailable (%s); using in-memory case store.", type(exc).__name__)
     return InMemoryCaseStore()

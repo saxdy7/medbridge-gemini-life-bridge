@@ -170,7 +170,7 @@ The repo ships a [`render.yaml`](render.yaml) Blueprint (Docker, `/health` check
 1. Open https://dashboard.render.com/blueprint/new?repo=https://github.com/saxdy7/medbridge-gemini-life-bridge
 2. Enter `GEMINI_API_KEY` when prompted and click **Apply**.
 
-On Render, saved handoff links use the in-memory store (they reset when the free instance restarts); on Cloud Run they use Firestore.
+Saved handoff links are stored in **Google Cloud Firestore** on Render too: set `FIRESTORE_CREDENTIALS_JSON` to a Firestore-only service-account key (without it the app falls back to the in-memory store). On Cloud Run the runtime service account is used automatically.
 
 ## Deploy to Google Cloud Run (with Secret Manager)
 
@@ -192,7 +192,17 @@ Both scripts automatically:
 4. Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` and `roles/datastore.user`.
 5. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --session-affinity`, `CASE_STORE=firestore`, `CASE_TTL_HOURS=24`) and verify `/health`.
 
-**Google Cloud services used:** Gemini API (`google-genai`), Cloud Run, Cloud Build, Artifact Registry, Secret Manager, Cloud Firestore (with TTL).
+### Google services used
+
+| Google service | What MedBridge uses it for | Where |
+| --- | --- | --- |
+| **Gemini API** (`google-genai`) | Pass 1 multimodal extraction (photos, PDFs, voice, 9 languages) and Pass 2 independent auditor, structured JSON output, 404/429 model fallback | `app/gemini_pipeline.py` |
+| **Cloud Firestore** | Opt-in, 24 h expiring handoff links; **live on the Render demo** through a Firestore-only service account (`roles/datastore.user`), ADC on Cloud Run | `app/case_store.py`, `render.yaml` |
+| **Cloud Run** | Serverless container hosting with session affinity and scale-to-zero | `deploy/deploy_cloud_run.*`, `cloudbuild.yaml` |
+| **Cloud Build + Artifact Registry** | Build, push and deploy pipeline | `cloudbuild.yaml` |
+| **Secret Manager** | `GEMINI_API_KEY` and the shared HMAC `SESSION_SECRET` | deploy scripts, `cloudbuild.yaml` |
+| **Cloud Logging** | Structured JSON log lines (`severity`, source location, error type only, never patient text) | `app/config.py` |
+| **IAM** | Least-privilege service accounts (Secret Accessor, Datastore User) | deploy scripts |
 
 ---
 
