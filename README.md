@@ -212,8 +212,8 @@ Both scripts automatically:
 |---|---|
 | CI | `.github/workflows/ci.yml` — ruff lint + format, **mypy --strict**, pytest with **≥85% branch coverage gate**, `pip-audit`, `tsc --noEmit`, ESLint (`--max-warnings 0`), **Vitest** unit tests, `next build`, `npm audit`, Docker build |
 | Security scanning | `.github/workflows/codeql.yml` (Python + TypeScript, `security-extended`), Dependabot for pip / npm / Actions |
-| Docs | [SECURITY.md](SECURITY.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md) · [TESTING.md](TESTING.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Lint config | `pyproject.toml` (ruff: bandit `S`, complexity ≤ 12, pylint, bugbear, pydocstyle, annotations; mypy strict), `frontend/eslint.config.mjs`, `.editorconfig` |
+| Docs & Governance | [SECURITY.md](SECURITY.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md) · [TESTING.md](TESTING.md) · [EFFICIENCY.md](EFFICIENCY.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [ADRs](docs/adr/001-deterministic-clinical-rules-over-llm-advice.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [CHANGELOG.md](CHANGELOG.md) |
+| Lint & Hooks | `pyproject.toml` (ruff: bandit `S`, complexity ≤ 12, pylint, bugbear, pydocstyle, annotations; mypy strict), `frontend/eslint.config.mjs`, `.pre-commit-config.yaml`, `.editorconfig` |
 | Code layout | Backend: one concern per module (`config`, `security`, `uploads`, `handoff`, `routes/cases`, `case_store`, `gemini_pipeline`, `grounding`, `drug_catalog`, `vitals`, `safety_engine`). Frontend: page state in `app/page.tsx`, behaviour in hooks (`hooks/useVoiceRecorder`, `useAttachments`, `useBackendStatus`, `useSavedCase`), pure logic in `lib/` (`intake`, `verification`, `api`, `cases`), and small presentational components (`components/verify/*`). |
 
 ## Running Tests (`pytest` + Vitest)
@@ -221,8 +221,8 @@ Both scripts automatically:
 The full test suite runs deterministically with zero external network calls or live API keys required:
 
 ```bash
-pytest -v                        # 155 backend tests, ≥85% branch coverage
-cd frontend && npm test          # 30 Vitest unit tests for the frontend logic
+pytest -v                        # 190 backend tests, ≥85% branch coverage
+cd frontend && npm test          # 39 Vitest unit tests for the frontend logic
 ```
 
 Coverage includes:

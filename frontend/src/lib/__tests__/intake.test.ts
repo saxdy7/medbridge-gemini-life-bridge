@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   audioExtension,
   buildAnalyzeForm,
+  formatBytes,
   formatDuration,
+  formatTimer,
   isEmptyIntake,
   MAX_FILE_BYTES,
   MAX_FILES,
@@ -37,6 +39,20 @@ describe("formatDuration", () => {
     [600, "10:00"],
   ])("%s s -> %s", (secs, expected) => {
     expect(formatDuration(secs)).toBe(expected);
+  });
+});
+
+describe("formatTimer / formatBytes", () => {
+  it("formats live recording timer starting at 00:00", () => {
+    expect(formatTimer(0)).toBe("00:00");
+    expect(formatTimer(75)).toBe("01:15");
+    expect(formatTimer(-3)).toBe("00:00");
+  });
+
+  it("formats human-readable attachment sizes", () => {
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(2048)).toBe("2.0 KB");
+    expect(formatBytes(1.5 * 1024 * 1024)).toBe("1.50 MB");
   });
 });
 

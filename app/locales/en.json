@@ -1,0 +1,96 @@
+{
+  "code": "en",
+  "english_name": "English",
+  "native_name": "English",
+  "disclaimer": "CLINICAL DECISION SUPPORT ONLY — MedBridge is NOT a medical diagnosis or treatment tool. Verify every extracted fact against source quotes before acting. In an emergency, call 108 / 112 immediately.",
+  "stateless_notice": "Zero-Storage Privacy Verified: All patient data was processed strictly in RAM and never written to disk or any database.",
+  "demo_audit_summary": "Demo fallback audit complete (live Gemini API key not configured). All extracted medications, allergies, vitals, and symptoms are grounded with verbatim source quotes. Verify exact timing of last doses before ER handoff.",
+  "sbar_template": [
+    "Patient: {name} ({age_sex}, Blood Group: {blood}) | Triage: {triage} | Chief Complaint: {complaint}.",
+    "Conditions: {conditions}. Allergies: {allergies}. Active Medications: {meds}. Vitals/Labs: {vitals}.",
+    "Verified Clinical Alerts ({total} total, {critical} CRITICAL, {high} HIGH): {alerts}.",
+    "Proceed with standard clinical evaluation and medication reconciliation."
+  ],
+  "alerts": {
+    "bleeding_risk": [
+      "Severe Bleeding Risk: Anticoagulant + Aspirin/NSAID",
+      "Concurrent use of Warfarin/Acenocoumarol with Aspirin and/or NSAIDs markedly increases the risk of life-threatening GI or intracranial hemorrhage.",
+      "Hold NSAIDs immediately, notify ER/physician urgently, and check INR/CBC for bleeding."
+    ],
+    "nitrate_pde5": [
+      "FATAL INTERACTION: Nitrates + Sildenafil/PDE5 Inhibitor",
+      "Combining Nitroglycerin/Sorbitrate with Sildenafil/Tadalafil causes profound, refractory hypotension, cardiovascular collapse, and death.",
+      "DO NOT administer nitrates within 24h of Sildenafil (48h of Tadalafil). Alert ER resuscitation team immediately!"
+    ],
+    "clopidogrel_ppi": [
+      "Reduced Antiplatelet Efficacy: Clopidogrel + Omeprazole",
+      "Omeprazole/Esomeprazole inhibits CYP2C19 activation of Clopidogrel, increasing risk of stent thrombosis or recurrent heart attack.",
+      "Ask physician to substitute Omeprazole with Pantoprazole (Pantocid)."
+    ],
+    "duplicate_paracetamol": [
+      "Duplicate Paracetamol / Acetaminophen Overdose Risk",
+      "Multiple paracetamol-containing brands detected ({sources}). Exceeding 4 g/day risks severe liver toxicity.",
+      "Stop duplicate brand immediately; keep only ONE paracetamol product and verify total daily dose."
+    ],
+    "duplicate_nsaid": [
+      "Duplicate NSAID / Aspirin GI Bleeding & Kidney Risk",
+      "Taking multiple NSAIDs or combining Ibuprofen/Diclofenac with Aspirin increases GI ulcer/bleeding risk and blunts Aspirin cardioprotection.",
+      "Review with clinician to eliminate duplicate NSAID therapy."
+    ],
+    "triple_whammy": [
+      "Triple Whammy Nephrotoxicity (ACEi/ARB + NSAID + Diuretic)",
+      "Combining an ACEi/ARB, NSAID, and Diuretic sharply raises the risk of Acute Kidney Injury (AKI).",
+      "Avoid NSAIDs and check serum creatinine / eGFR promptly."
+    ],
+    "ssri_tramadol": [
+      "Serotonin Syndrome & Seizure Risk: SSRI + Tramadol",
+      "Co-administration of Tramadol with an SSRI increases risk of serotonin toxicity and seizures.",
+      "Substitute Tramadol with a non-serotonergic analgesic under clinician supervision."
+    ],
+    "metformin_renal": [
+      "Metformin Renal Contraindication (Creatinine {creatinine} mg/dL)",
+      "Elevated serum creatinine ({creatinine} mg/dL) with Metformin carries a high risk of life-threatening lactic acidosis.",
+      "Hold Metformin immediately and consult physician for eGFR assessment and renal-safe glucose control."
+    ],
+    "allergy_conflict": [
+      "CRITICAL ALLERGY CONFLICT: {substance} vs {drugs}",
+      "Patient has documented {substance} allergy ({reaction}). Prescribed {drugs} triggers {reason} — high risk of anaphylaxis.",
+      "DO NOT administer this medication. Alert prescribing clinician immediately for a safe non-cross-reactive alternative."
+    ],
+    "acute_coronary": [
+      "RED FLAG: Possible Acute Coronary Syndrome / Heart Attack",
+      "Acute chest pain{radiation} requires immediate emergency cardiac evaluation (ECG + Troponin within 10 minutes).",
+      "Call emergency ambulance (108 / 112) immediately. Keep patient at rest; do NOT drive self."
+    ],
+    "stroke": [
+      "RED FLAG: Possible Acute Stroke (FAST Positive)",
+      "Sudden neurological deficit (facial droop, slurred speech, or unilateral weakness) requires immediate CT brain and stroke team activation.",
+      "Note exact 'last known well' time and call 108 / 112 immediately."
+    ],
+    "anaphylaxis": [
+      "RED FLAG: Possible Anaphylaxis / Airway Compromise",
+      "Throat or tongue swelling indicates imminent airway compromise requiring emergency intramuscular epinephrine and airway support.",
+      "Call 108 / 112 immediately and prepare for emergency airway/epinephrine intervention."
+    ],
+    "hypoxia": [
+      "RED FLAG: Respiratory Distress / Hypoxia",
+      "Low oxygen saturation (SpO2 < 92%) or severe breathing difficulty requires immediate supplemental oxygen and emergency evaluation.",
+      "Sit patient upright, call 108 / 112 immediately, and administer oxygen if available."
+    ],
+    "high_fever": [
+      "High-Grade Fever ({temp})",
+      "High-grade fever (>=103°F / 39.4°C) requires prompt medical evaluation for severe infection or sepsis.",
+      "Seek prompt clinical assessment and maintain hydration."
+    ],
+    "hypertensive_crisis": [
+      "RED FLAG: Hypertensive Crisis ({sbp}/{dbp} mmHg)",
+      "Blood pressure {sbp}/{dbp} mmHg exceeds the hypertensive crisis threshold (>=180/120 mmHg), risking stroke, myocardial infarction, or end-organ damage.",
+      "Urgent ER evaluation required for controlled IV/monitored BP reduction and end-organ screening."
+    ],
+    "hypotension": [
+      "RED FLAG: Hypotension / Possible Shock ({sbp}/{dbp} mmHg)",
+      "Blood pressure {sbp}/{dbp} mmHg indicates significant hypotension with risk of organ hypoperfusion.",
+      "Lay patient flat, elevate legs if tolerated, and seek immediate emergency care (108 / 112)."
+    ]
+  }
+}

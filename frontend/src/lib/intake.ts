@@ -35,6 +35,21 @@ export function formatDuration(totalSeconds: number): string {
   return `${minutes}:${seconds}`;
 }
 
+/** "mm:ss" live timer display (starts at "00:00"). */
+export function formatTimer(totalSeconds: number): string {
+  const secs = Math.max(0, Math.floor(totalSeconds));
+  const minutes = String(Math.floor(secs / 60)).padStart(2, "0");
+  const seconds = String(secs % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
+/** Human-readable file size label for attachment chips. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 /** File extension the backend expects for a recorded voice note. */
 export function audioExtension(mimeType: string): "mp4" | "ogg" | "webm" {
   if (mimeType.includes("mp4")) return "mp4";
