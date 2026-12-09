@@ -200,6 +200,7 @@ class TestMockedGeminiTwoPassPipeline:
             RuntimeError("503 Service Unavailable"),
             RuntimeError("503 Service Unavailable"),
             RuntimeError("503 Service Unavailable"),
+            RuntimeError("503 Service Unavailable"),
         ]
 
         with (
@@ -220,8 +221,8 @@ class TestMockedGeminiTwoPassPipeline:
         assert l3["trust_score"] == 70
         assert "temporarily unavailable" in l3["summary"].lower()
         assert any("manual verification required" in m.lower() for m in l3["missing_critical_info"])
-        # Pass 1 (1 call) + Pass 2 (primary + retry + fallback = 3 calls)
-        assert fake_client.models.generate_content.call_count == 4
+        # Pass 1 (1 call) + Pass 2 (primary + retry + gemini-2.5-flash + gemini-2.0-flash = 4 calls)
+        assert fake_client.models.generate_content.call_count == 5
 
     def test_transient_503_retries_and_falls_back_to_secondary_model(self, monkeypatch):
         monkeypatch.setenv("GEMINI_API_KEY", "test-mock-key-fallback")
@@ -264,6 +265,50 @@ class TestMockedGeminiTwoPassPipeline:
         called_models = [c.kwargs["model"] for c in fake_client.models.generate_content.call_args_list]
         assert called_models == [
             "gemini-flash-latest",
+            "gemini-flash-latest",
+            "gemini-2.5-flash",
+            "gemini-flash-latest",
+        ]
+
+    def test_404_not_found_immediately_falls_back_without_sleep(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_API_KEY", "test-mock-key-404")
+        monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+        mock_pass1 = ExtractedMedicalData(
+            patient_name="Raju Nair",
+            age_sex="48M",
+            medications=[MedicationItem(name="Dolo 650", generic_name="paracetamol", source_quote="Dolo 650")],
+        )
+        mock_pass2 = AuditorResult(
+            passed=True,
+            trust_score=96,
+            summary="Verified on gemini-flash-latest after 404 fallback.",
+            discrepancies=[],
+            missing_critical_info=[],
+        )
+
+        fake_client = MagicMock()
+        fake_client.models.generate_content.side_effect = [
+            RuntimeError("404 NOT_FOUND: models/gemini-2.5-flash is not found"),
+            SimpleNamespace(parsed=mock_pass1, text=mock_pass1.model_dump_json()),
+            RuntimeError("404 NOT_FOUND: models/gemini-2.5-flash is not found"),
+            SimpleNamespace(parsed=mock_pass2, text=mock_pass2.model_dump_json()),
+        ]
+
+        with (
+            patch("app.gemini_pipeline.get_gemini_client", return_value=fake_client),
+            patch("app.gemini_pipeline.time.sleep") as mock_sleep,
+        ):
+            res = client.post(
+                "/api/analyze",
+                data={"text": "Raju Nair 48M taking Dolo 650", "language": "en"},
+            )
+
+        assert res.status_code == 200
+        assert mock_sleep.call_count == 0
+        called_models = [c.kwargs["model"] for c in fake_client.models.generate_content.call_args_list]
+        assert called_models == [
+            "gemini-2.5-flash",
             "gemini-flash-latest",
             "gemini-2.5-flash",
             "gemini-flash-latest",

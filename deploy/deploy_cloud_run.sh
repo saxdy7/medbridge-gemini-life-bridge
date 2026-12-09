@@ -72,7 +72,7 @@ gcloud run deploy "${SERVICE_NAME}" \
   --allow-unauthenticated \
   --session-affinity \
   --set-secrets="GEMINI_API_KEY=${SECRET_NAME}:latest" \
-  --set-env-vars="GEMINI_MODEL=gemini-2.5-flash" \
+  --set-env-vars="GEMINI_MODEL=gemini-flash-latest" \
   --memory=512Mi \
   --cpu=1 \
   --max-instances=5 \

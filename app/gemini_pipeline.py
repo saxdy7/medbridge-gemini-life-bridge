@@ -19,7 +19,8 @@ from google.genai import types
 
 from app.schemas import AuditorResult, ExtractedMedicalData, SupportedLanguage
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+FALLBACK_GEMINI_MODELS = ("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash")
 GEMINI_TIMEOUT_MS = 30000
 TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
@@ -51,12 +52,21 @@ def _is_transient_error(exc: Exception) -> bool:
     return any(tok in msg for tok in ("503", "429", "unavailable", "resource_exhausted", "timed out", "timeout"))
 
 
-def _get_fallback_model(primary_model: str) -> str:
-    if primary_model == "gemini-flash-latest":
-        return "gemini-2.5-flash"
-    if primary_model != "gemini-2.0-flash":
-        return "gemini-2.0-flash"
-    return "gemini-2.5-flash"
+def _is_model_not_found_error(exc: Exception) -> bool:
+    """Identify 404 / NOT_FOUND model errors eligible for immediate fallback to the next candidate model."""
+    if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) == 404:
+        return True
+    msg = str(exc).lower()
+    return "404" in msg and ("not_found" in msg or "not found" in msg)
+
+
+def _get_candidate_models(primary_model: str) -> List[str]:
+    """Return deduplicated candidate models starting from primary_model."""
+    candidates: List[str] = []
+    for m in (primary_model, *FALLBACK_GEMINI_MODELS):
+        if m and m not in candidates:
+            candidates.append(m)
+    return candidates
 
 
 def _generate_with_resilience(
@@ -65,34 +75,40 @@ def _generate_with_resilience(
     contents: List[object],
     config: types.GenerateContentConfig,
 ):
-    """Call Gemini with 1 transient retry (1.5s backoff) and an automatic fallback model."""
-    try:
-        return client.models.generate_content(
-            model=primary_model,
-            contents=contents,
-            config=config,
-        )
-    except Exception as first_exc:
-        if not _is_transient_error(first_exc):
-            raise
+    """Call Gemini with 1 transient retry (1.5s backoff) on primary and automatic fallback across candidate models (including 404)."""
+    candidates = _get_candidate_models(primary_model)
+    last_exc: Exception | None = None
 
-    time.sleep(1.5)
-    try:
-        return client.models.generate_content(
-            model=primary_model,
-            contents=contents,
-            config=config,
-        )
-    except Exception as retry_exc:
-        if not _is_transient_error(retry_exc):
-            raise
+    for idx, candidate in enumerate(candidates):
+        try:
+            return client.models.generate_content(
+                model=candidate,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            last_exc = exc
+            if _is_model_not_found_error(exc):
+                continue
+            if not _is_transient_error(exc):
+                raise
+            # Retry the primary model once after a short backoff before falling back
+            if idx == 0:
+                time.sleep(1.5)
+                try:
+                    return client.models.generate_content(
+                        model=candidate,
+                        contents=contents,
+                        config=config,
+                    )
+                except Exception as retry_exc:
+                    last_exc = retry_exc
+                    if _is_model_not_found_error(retry_exc) or _is_transient_error(retry_exc):
+                        continue
+                    raise
 
-    fallback_model = _get_fallback_model(primary_model)
-    return client.models.generate_content(
-        model=fallback_model,
-        contents=contents,
-        config=config,
-    )
+    assert last_exc is not None
+    raise last_exc
 
 
 def get_gemini_model() -> str:
@@ -224,7 +240,7 @@ def run_gemini_extraction_and_audit(
         else:
             auditor = AuditorResult.model_validate_json(pass2_resp.text)
     except Exception as exc:
-        if not _is_transient_error(exc):
+        if not (_is_transient_error(exc) or _is_model_not_found_error(exc)):
             raise
         auditor = AuditorResult(
             passed=False,

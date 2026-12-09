@@ -21,7 +21,7 @@ Built for the **PromptWars × Macbease Hackathon** (*"From Chaos to Action: The 
 | Hackathon Requirement | MedBridge Implementation |
 | --- | --- |
 | **Messy Multimodal Inputs** | Accepts images (JPEG/PNG/WEBP), PDFs, audio clips (WEBM/WAV/MP3/OGG/MP4), and free-form multilingual text in a single unified `POST /api/analyze` intake. |
-| **Gemini Flash Structured Output** | Uses `google-genai` SDK with `gemini-2.5-flash` and strict `response_schema` JSON extraction, plus an independent second Gemini Flash Auditor pass. |
+| **Gemini Flash Structured Output** | Uses `google-genai` SDK with `gemini-flash-latest` (configurable via `GEMINI_MODEL`, with automatic fallback) and strict `response_schema` JSON extraction, plus an independent second Gemini Flash Auditor pass. |
 | **Verification Before Action** | Enforces a **5-Layer Verification Pipeline** where downstream ER actions remain server-side `locked: true` until the user reviews, optionally edits, and confirms via an HMAC-SHA256 token. |
 | **Accessibility, Multilingual & Zero-Storage** | **Next.js (App Router, TypeScript, Tailwind CSS)** UI with full **English, Hindi (`हिन्दी`), and Telugu (`తెలుగు`)** localization, WCAG AA contrast, 1-page `@media print`, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
 | **Cloud Run + Secret Manager** | 2-stage `Dockerfile` (`node:20-alpine` static export → `python:3.12-slim` non-root `appuser` serving both API and Next.js bundle in a single container) + turnkey Cloud Shell (`sh`) and PowerShell (`ps1`) scripts wiring `GEMINI_API_KEY` from GCP Secret Manager. |
@@ -156,7 +156,7 @@ Both scripts automatically:
 1. Enable `run.googleapis.com`, `cloudbuild.googleapis.com`, `secretmanager.googleapis.com`, and `artifactregistry.googleapis.com`.
 2. Securely prompt for `GEMINI_API_KEY` (if not set in env) and store it in **Secret Manager** (`gemini-api-key`).
 3. Grant `roles/secretmanager.secretAccessor` to the Cloud Run runtime service account.
-4. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --set-env-vars="GEMINI_MODEL=gemini-2.5-flash"`) and verify `/health`.
+4. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --session-affinity --set-env-vars="GEMINI_MODEL=gemini-flash-latest"`) and verify `/health`.
 
 ---
 
