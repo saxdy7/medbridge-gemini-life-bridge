@@ -1,0 +1,174 @@
+"""Strict Pydantic v2 schemas for MedBridge (Layer 1 Verification & API contracts)."""
+
+from __future__ import annotations
+
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field
+
+SupportedLanguage = Literal["en", "hi", "te"]
+SeverityLevel = Literal["CRITICAL", "HIGH", "MODERATE", "LOW", "INFO"]
+TriageLevel = Literal["RED_IMMEDIATE", "ORANGE_URGENT", "YELLOW_DELAYED", "GREEN_STANDARD"]
+
+
+class MedicationItem(BaseModel):
+    name: str = Field(..., min_length=1, description="Medication name as written or spoken (brand or generic).")
+    generic_name: str = Field(default="", description="Normalized generic drug name if known.")
+    dose: str = Field(default="", description="Dosage strength, e.g. '75 mg' or '650 mg'.")
+    frequency: str = Field(default="", description="Frequency/schedule, e.g. 'OD', 'BD', 'SOS', 'twice daily'.")
+    source_quote: str = Field(..., description="Exact verbatim quote from the input supporting this medication.")
+
+
+class AllergyItem(BaseModel):
+    substance: str = Field(..., min_length=1, description="Allergen substance or drug class.")
+    reaction: str = Field(default="", description="Reported allergic reaction, e.g. 'rash', 'throat swelling'.")
+    severity: str = Field(default="HIGH", description="Severity: CRITICAL, HIGH, MODERATE, or UNKNOWN.")
+    source_quote: str = Field(..., description="Exact verbatim quote from the input supporting this allergy.")
+
+
+class ConditionItem(BaseModel):
+    name: str = Field(..., min_length=1, description="Medical condition or diagnosis.")
+    status: str = Field(default="active", description="Status such as active, chronic, history, suspected.")
+    source_quote: str = Field(..., description="Exact verbatim quote from the input supporting this condition.")
+
+
+class VitalOrLabItem(BaseModel):
+    name: str = Field(..., min_length=1, description="Vital sign or lab test name, e.g. 'BP', 'SpO2', 'Serum Creatinine'.")
+    value: str = Field(..., min_length=1, description="Measured value, e.g. '190/115', '89', '2.4'.")
+    unit: str = Field(default="", description="Measurement unit, e.g. 'mmHg', '%', 'mg/dL'.")
+    flag: str = Field(default="NORMAL", description="Clinical flag: CRITICAL, HIGH, LOW, NORMAL.")
+    source_quote: str = Field(..., description="Exact verbatim quote from the input supporting this vital/lab.")
+
+
+class SymptomItem(BaseModel):
+    description: str = Field(..., min_length=1, description="Patient symptom description.")
+    onset: str = Field(default="", description="When the symptom started or duration.")
+    severity: str = Field(default="MODERATE", description="Severity: CRITICAL, HIGH, MODERATE, LOW.")
+    source_quote: str = Field(..., description="Exact verbatim quote from the input supporting this symptom.")
+
+
+class ExtractedMedicalData(BaseModel):
+    """Layer 1 strict schema for Pass 1 structured clinical extraction."""
+
+    patient_name: str = Field(default="Unknown", description="Patient name if present, else 'Unknown'.")
+    age_sex: str = Field(default="Unknown", description="Age and sex if present, e.g. '68M', else 'Unknown'.")
+    blood_group: str = Field(default="Unknown", description="Blood group if present, e.g. 'O+', else 'Unknown'.")
+    chief_complaint: str = Field(default="", description="Concise primary reason for care.")
+    chief_complaint_quote: str = Field(default="", description="Verbatim quote supporting the chief complaint.")
+    medications: List[MedicationItem] = Field(default_factory=list)
+    allergies: List[AllergyItem] = Field(default_factory=list)
+    conditions: List[ConditionItem] = Field(default_factory=list)
+    vitals_and_labs: List[VitalOrLabItem] = Field(default_factory=list)
+    symptoms: List[SymptomItem] = Field(default_factory=list)
+    emergency_contact: str = Field(default="", description="Emergency contact name/number if present.")
+
+
+class AuditorResult(BaseModel):
+    """Layer 3 independent Gemini Flash Auditor structured output."""
+
+    passed: bool = Field(default=True, description="Whether extraction is broadly grounded and reliable.")
+    trust_score: int = Field(default=85, ge=0, le=100, description="0-100 grounding & completeness trust score.")
+    summary: str = Field(..., description="Concise audit verdict in the requested output language.")
+    discrepancies: List[str] = Field(default_factory=list, description="Any hallucinations, dosage ambiguities, or unsupported facts.")
+    missing_critical_info: List[str] = Field(default_factory=list, description="Critical clinical info missing from the input.")
+
+
+class QuoteGroundingResult(BaseModel):
+    """Layer 2 programmatic source-quote grounding check result."""
+
+    passed: bool
+    grounded_count: int
+    total_facts: int
+    ungrounded_items: List[str] = Field(default_factory=list)
+
+
+class ClinicalAlert(BaseModel):
+    severity: SeverityLevel
+    category: Literal["DRUG_INTERACTION", "ALLERGY_CONFLICT", "DUPLICATE_THERAPY", "RENAL_CONTRAINDICATION", "RED_FLAG_SYMPTOM", "RED_FLAG_VITAL"]
+    title: str
+    message: str
+    action: str
+    matched_evidence: List[str] = Field(default_factory=list)
+
+
+class NormalizedMedicationInfo(BaseModel):
+    original_name: str
+    generic_name: str
+    drug_class: str = ""
+
+
+class SafetyEngineResult(BaseModel):
+    """Layer 4 deterministic clinical rule engine output."""
+
+    triage_level: TriageLevel
+    drug_interactions: List[ClinicalAlert] = Field(default_factory=list)
+    allergy_conflicts: List[ClinicalAlert] = Field(default_factory=list)
+    red_flags: List[ClinicalAlert] = Field(default_factory=list)
+    normalized_medications: List[NormalizedMedicationInfo] = Field(default_factory=list)
+    total_alerts: int = 0
+    critical_count: int = 0
+    high_count: int = 0
+
+
+class VerificationReport(BaseModel):
+    layer1_schema_valid: bool = True
+    layer2_quote_grounding: QuoteGroundingResult
+    layer3_gemini_auditor: AuditorResult
+    layer4_safety_engine: SafetyEngineResult
+    layer5_user_confirmed: bool = False
+
+
+class AnalyzeResponse(BaseModel):
+    analysis_id: str
+    language: SupportedLanguage
+    detected_input_language: str
+    mode: Literal["gemini_live", "demo_fallback"]
+    locked: bool = True
+    confirmation_token: str
+    extracted: ExtractedMedicalData
+    verification: VerificationReport
+    disclaimer: str
+
+
+class ConfirmRequest(BaseModel):
+    analysis_id: str = Field(..., min_length=1)
+    confirmation_token: str = Field(..., min_length=1)
+    user_confirmed: bool
+    language: SupportedLanguage = "en"
+    extracted: ExtractedMedicalData
+
+
+class ERHandoffSummary(BaseModel):
+    triage_level: TriageLevel
+    situation: str
+    background: str
+    assessment: str
+    recommendation: str
+    plain_text: str
+
+
+class ChecklistItem(BaseModel):
+    id: str
+    category: Literal["ALLERGY", "MEDICATION", "ALERT", "VITAL_LAB"]
+    priority: SeverityLevel
+    item: str
+    detail: str
+    source_quote: str = ""
+    checked: bool = False
+
+
+class QRHealthCard(BaseModel):
+    qr_svg_data_uri: str
+    compact_payload_text: str
+    card_fields: dict
+
+
+class ConfirmResponse(BaseModel):
+    confirmed: bool = True
+    confirmed_at_utc: str
+    language: SupportedLanguage
+    er_handoff_summary: ERHandoffSummary
+    medication_allergy_checklist: List[ChecklistItem]
+    red_flag_alerts: List[ClinicalAlert]
+    qr_health_card: QRHealthCard
+    safety_recheck: SafetyEngineResult
+    stateless_notice: str

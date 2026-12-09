@@ -1,0 +1,155 @@
+# MedBridge — From Chaos to Action: The Gemini Life Bridge
+
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Cloud%20Run%20(Deploy%20Ready)-4285F4?logo=googlecloud&logoColor=white)](#deploy-to-google-cloud-run-with-secret-manager)
+[![Gemini 2.5 Flash](https://img.shields.io/badge/AI-Gemini%202.5%20Flash-8E75B2?logo=googlegemini&logoColor=white)](#5-layer-verification-architecture)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20Pydantic%20v2-009688?logo=fastapi&logoColor=white)](#api-endpoints)
+[![Zero-Storage Privacy](https://img.shields.io/badge/Privacy-Zero--Storage%20Stateless-2E7D32)](#security--zero-storage-privacy-architecture)
+
+> **Live Cloud Run URL:** `https://medbridge-<project-hash>-el.a.run.app` *(update after running `./deploy/deploy_cloud_run.sh`)*
+
+**MedBridge** turns chaotic, real-world medical inputs — handwritten prescriptions, lab reports, pill-strip photos, voice recordings, and panicked multilingual notes — into **verified, life-saving clinical actions**: an SBAR ER Handoff Summary, Medication & Allergy Checklist, Red-Flag Alerts, and an offline-scannable QR Emergency Health Card.
+
+No action is ever unlocked blindly. Every extracted fact passes through a **5-Layer Verification Pipeline** combining Gemini 2.5 Flash structured outputs, quote grounding, an independent Gemini Auditor pass, a deterministic Indian + global clinical safety engine, and a cryptographically enforced **Human-in-the-Loop Confirm Gate**.
+
+---
+
+## Problem Statement Alignment
+
+Built for the **PromptWars × Macbease Hackathon** (*"From Chaos to Action: The Gemini Life Bridge"*):
+
+| Hackathon Requirement | MedBridge Implementation |
+| --- | --- |
+| **Messy Multimodal Inputs** | Accepts images (JPEG/PNG/WEBP), PDFs, audio clips (WEBM/WAV/MP3/OGG/MP4), and free-form multilingual text in a single unified `POST /api/analyze` intake. |
+| **Gemini Flash Structured Output** | Uses `google-genai` SDK with `gemini-2.5-flash` and strict `response_schema` JSON extraction, plus an independent second Gemini Flash Auditor pass. |
+| **Verification Before Action** | Enforces a **5-Layer Verification Pipeline** where downstream ER actions remain server-side `locked: true` until the user reviews, optionally edits, and confirms via an HMAC-SHA256 token. |
+| **Accessibility, Multilingual & Zero-Storage** | Full **English, Hindi (`हिन्दी`), and Telugu (`తెలుగు`)** UI + clinical output localization, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
+| **Cloud Run + Secret Manager** | Production `Dockerfile` (non-root `appuser`, `python:3.12-slim`) and turnkey Cloud Shell (`sh`) + PowerShell (`ps1`) scripts wiring `GEMINI_API_KEY` from GCP Secret Manager. |
+
+---
+
+## 5-Layer Verification Architecture
+
+```mermaid
+flowchart TD
+    A["Messy Multimodal Input<br/>(Rx Photo / Lab PDF / Voice / Multilingual Text)"] --> B["Gemini 2.5 Flash — Pass 1<br/>Structured Clinical Extractor"]
+    B --> L1["Layer 1: Pydantic v2 Schema<br/>Strict typed fields + required source_quote"]
+    L1 --> L2["Layer 2: Quote Grounding Check<br/>Flags empty or ungrounded claims"]
+    L2 --> L3["Layer 3: Independent Gemini Auditor<br/>Cross-checks raw input vs Pass 1 JSON<br/>Returns trust_score & discrepancies"]
+    L3 --> L4["Layer 4: Deterministic Safety Engine<br/>Indian/Global Brand Normalizer + Drug Interactions<br/>+ Allergy Cross-Reactivity + Multilingual Red Flags"]
+    L4 --> L5{"Layer 5: Mandatory Human Confirm Gate<br/>HMAC-SHA256 confirmation_token<br/>Server-side locked: true until user_confirmed=true"}
+    L5 -- "User edits & confirms" --> R["Deterministic Safety Recheck<br/>(safety_engine.py on edited data)"]
+    R --> OUT["Unlocked Clinical Action Suite<br/>1. SBAR ER Handoff Summary<br/>2. Medication & Allergy Checklist<br/>3. Red-Flag Alerts<br/>4. Offline SVG QR Emergency Health Card"]
+```
+
+### Why 5 Layers Matter in Clinical AI
+1. **Layer 1 — Strict Pydantic v2 Validation:** Every extracted medication, allergy, condition, vital/lab, and symptom requires a structured schema including a mandatory `source_quote`.
+2. **Layer 2 — Programmatic Source-Quote Grounding:** Verifies every extracted item carries a non-empty verbatim quote from the source input and flags ungrounded claims.
+3. **Layer 3 — Independent Gemini Flash Auditor:** A second, isolated Gemini 2.5 Flash call receives the original input alongside the Pass 1 JSON to detect hallucinations, dosage ambiguities, unsupported facts, and missing critical info (`trust_score`, `discrepancies`, `missing_critical_info`).
+4. **Layer 4 — Deterministic Clinical Safety Engine (`app/safety_engine.py`):** Pure Python, zero-hallucination clinical checks:
+   - **Indian & Global Brand-to-Generic Normalizer:** Maps `Ecosprin`/`Disprin` → `aspirin`, `Crocin`/`Dolo` → `paracetamol`, `Augmentin`/`Mox` → `amoxicillin`, `Acitrom`/`Warf` → `warfarin`, `Brufen`/`Combiflam` → `ibuprofen`, `Sorbitrate` → `nitroglycerin`, `Suhagra`/`Viagra` → `sildenafil`, `Septran`/`Bactrim` → `sulfamethoxazole`, `Glycomet` → `metformin`, `Clopilet`, `Pantocid`, `Omez`, `Atorva`, `Telma`, `Voveran`, etc.
+   - **Drug-Drug Interactions:** Catches critical pairs including Warfarin + Aspirin/NSAIDs (bleeding), Nitrates + Sildenafil (fatal hypotension), Clopidogrel + Omeprazole (reduced antiplatelet efficacy), duplicate Paracetamol/NSAIDs (overdose), Metformin + elevated creatinine (lactic acidosis risk), ACEi/ARB + NSAID + Diuretic, and SSRI + Tramadol.
+   - **Allergy Cross-Reactivity:** Flags Penicillin allergy vs Amoxicillin/Augmentin, Sulfa allergy vs Septran/Sulfamethoxazole, and Aspirin/NSAID allergy vs Ibuprofen/Diclofenac.
+   - **Multilingual Red-Flag Detector:** Detects chest pain with radiation/sweating, stroke FAST signs, SpO₂ < 92%, hypertensive crisis (BP ≥ 180/120), hypotension (BP < 90/60), severe fever, and anaphylaxis across English, Hindi (Devanagari + Hinglish), and Telugu (Telugu script + transliterated).
+5. **Layer 5 — Mandatory Human Confirm Gate:** `POST /api/analyze` always returns `locked: true` with an HMAC-SHA256 `confirmation_token`. `POST /api/confirm` rejects unconfirmed (`user_confirmed: false`) or tampered tokens (`400`/`403`), re-runs Layer 4 on any user edits, and only then unlocks the ER Handoff Suite and SVG QR Health Card.
+
+---
+
+## Multilingual Support & Built-in Demo Scenarios
+
+MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, and **Telugu (`te` — తెలుగు)** for both UI labels and clinical outputs, and ships with **3 one-click demo cases** (`GET /api/demo-cases`):
+
+| Demo Case ID | Language | Clinical Chaos Scenario | Key Safety Catches |
+| --- | --- | --- | --- |
+| `en_polypharmacy` | English | Elderly patient with messy polypharmacy prescription (`Acitrom`, `Ecosprin`, `Brufen`, `Augmentin`) and documented Penicillin allergy | **CRITICAL** Warfarin + Aspirin/NSAID bleeding risk; **CRITICAL** Penicillin → Augmentin allergy cross-reactivity |
+| `hi_chest_pain` | Hindi | Panicked family member reporting chest pain radiating to left arm, heavy sweating, BP `190/115`, `Sorbitrate` + `Suhagra` | **CRITICAL** Nitrate + Sildenafil fatal hypotension; **RED FLAG** Acute Coronary Syndrome & hypertensive crisis |
+| `te_allergy_lab` | Telugu | Mixed Telugu + English prescription & lab report (`Septran`, `Glycomet`, `Dolo 650`, `Crocin`, Creatinine `2.4 mg/dL`, Sulfa allergy) | **CRITICAL** Sulfa → Septran cross-reactivity; **HIGH** Metformin + high creatinine lactic acidosis risk; **HIGH** duplicate Paracetamol |
+
+> When `GEMINI_API_KEY` is configured, demo cases run live through Gemini 2.5 Flash Pass 1 + Pass 2. Without an API key locally, demo cases gracefully fall back to `mode: "demo_fallback"` while still executing deterministic Layers 1, 2, 4, and 5.
+
+---
+
+## Security & Zero-Storage Privacy Architecture
+
+- **Zero Disk & Zero Database Storage:** Uploaded images, PDFs, audio, and extracted patient records are processed strictly in RAM and discarded immediately after the response.
+- **Hardened HTTP Security Headers:** Middleware enforces `Cache-Control: no-store` on `/api/*`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`.
+- **Strict Upload Guardrails:** Enforces `<= 5 MB` per file, `<= 3` files per request, and strict MIME allowlisting (`JPEG`, `PNG`, `WEBP`, `PDF`, `WEBM`, `WAV`, `MP3`, `OGG`, `MP4`).
+- **Cryptographic Confirm Gate:** HMAC-SHA256 `confirmation_token` bound to `analysis_id` using an ephemeral in-memory secret (or `SESSION_SECRET` env var).
+- **No Hardcoded Secrets:** API keys are injected at runtime via environment variables locally or **Google Cloud Secret Manager** (`gemini-api-key:latest`) on Cloud Run.
+- **Non-Root Container:** Docker image runs as unprivileged `appuser` on `python:3.12-slim`.
+
+---
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/` | Serves the MedBridge multilingual single-page clinical web app (`static/index.html`). |
+| `GET` | `/health` | Health check returning `{status, service, model, gemini_configured, stateless, languages}`. |
+| `GET` | `/api/demo-cases` | Returns the 3 built-in multilingual demo scenarios (`en_polypharmacy`, `hi_chest_pain`, `te_allergy_lab`). |
+| `POST` | `/api/analyze` | `multipart/form-data` (`text`, `language`, `demo_case_id`, `files`, `audio`). Runs Layers 1–4 and returns `locked: true`, `confirmation_token`, `extracted`, and `verification`. |
+| `POST` | `/api/confirm` | JSON (`analysis_id`, `confirmation_token`, `user_confirmed`, `language`, `extracted`). Validates token & confirmation, re-runs Layer 4 safety engine on edits, and unlocks `er_handoff_summary` (SBAR), `medication_allergy_checklist`, `red_flag_alerts`, and `qr_health_card` (`data:image/svg+xml;base64,...`). |
+
+---
+
+## Quick Start (Local)
+
+```bash
+# 1. Create and activate a virtual environment
+python -m venv .venv
+# Windows PowerShell:
+.\.venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source .venv/bin/activate
+
+# 2. Install dependencies
+pip install -r requirements.txt
+
+# 3. Configure environment (optional for demo cases, required for live Gemini)
+cp .env.example .env
+# Set GEMINI_API_KEY in your shell or .env (never commit .env!)
+
+# 4. Run the server
+uvicorn app.main:app --reload --port 8080
+```
+
+Open **http://localhost:8080** in your browser.
+
+---
+
+## Deploy to Google Cloud Run (with Secret Manager)
+
+### Option A — Google Cloud Shell / Linux / macOS
+```bash
+chmod +x deploy/deploy_cloud_run.sh
+./deploy/deploy_cloud_run.sh YOUR_GCP_PROJECT_ID asia-south1
+```
+
+### Option B — Windows PowerShell
+```powershell
+.\deploy\deploy_cloud_run.ps1 -ProjectId "YOUR_GCP_PROJECT_ID" -Region "asia-south1"
+```
+
+Both scripts automatically:
+1. Enable `run.googleapis.com`, `cloudbuild.googleapis.com`, `secretmanager.googleapis.com`, and `artifactregistry.googleapis.com`.
+2. Securely prompt for `GEMINI_API_KEY` (if not set in env) and store it in **Secret Manager** (`gemini-api-key`).
+3. Grant `roles/secretmanager.secretAccessor` to the Cloud Run runtime service account.
+4. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --set-env-vars="GEMINI_MODEL=gemini-2.5-flash"`) and verify `/health`.
+
+---
+
+## Running Tests (`pytest`)
+
+The full test suite runs deterministically with zero external network calls or live API keys required:
+
+```bash
+pytest -v
+```
+
+Coverage includes:
+- `tests/test_safety_engine.py`: Indian brand normalization, drug-drug interactions, allergy cross-reactivity, and English/Hindi/Telugu red-flag detection.
+- `tests/test_api_and_pipeline.py`: All endpoints, mocked Gemini Pass 1 + Pass 2 auditor hallucination detection, HMAC confirm gate enforcement, user-edit safety recheck, and SVG QR card generation.
+- `tests/test_security_and_hygiene.py`: Security headers, 5 MB file limit & MIME rejection, zero-disk-write verification, and static secret hygiene.
+
+---
+
+*Disclaimer: MedBridge is a clinical communication and safety-screening aid designed to assist patients, caregivers, and triage teams. It does not replace licensed medical diagnosis or emergency services.*
