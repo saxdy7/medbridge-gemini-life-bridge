@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.schemas import (
-    AllergyItem,
     AuditorResult,
     ExtractedMedicalData,
     MedicationItem,
@@ -35,7 +34,7 @@ class TestBasicEndpoints:
         assert body["status"] == "ok"
         assert body["service"] == "medbridge"
         assert body["stateless"] is True
-        assert body["languages"] == ["en", "hi", "te"]
+        assert body["languages"] == ["en", "hi", "te", "ta", "kn", "ml", "mr", "bn", "gu"]
         assert isinstance(body["gemini_configured"], bool)
 
     def test_demo_cases_endpoint(self):
@@ -60,9 +59,7 @@ class TestAnalyzeDemoCasesAndFallbacks:
             ("te_allergy_lab", "te", "RED_IMMEDIATE"),
         ],
     )
-    def test_all_three_demo_cases_offline_fallback(
-        self, monkeypatch, demo_id: str, lang: str, expected_triage: str
-    ):
+    def test_all_three_demo_cases_offline_fallback(self, monkeypatch, demo_id: str, lang: str, expected_triage: str):
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
         res = client.post(
             "/api/analyze",
@@ -200,7 +197,6 @@ class TestMockedGeminiTwoPassPipeline:
             RuntimeError("503 Service Unavailable"),
             RuntimeError("503 Service Unavailable"),
             RuntimeError("503 Service Unavailable"),
-            RuntimeError("503 Service Unavailable"),
         ]
 
         with (
@@ -218,11 +214,11 @@ class TestMockedGeminiTwoPassPipeline:
         assert body["verification"]["layer4_safety_engine"]["triage_level"] == "RED_IMMEDIATE"
         l3 = body["verification"]["layer3_gemini_auditor"]
         assert l3["passed"] is False
-        assert l3["trust_score"] == 70
+        assert l3["trust_score"] == 0  # an audit that did not run must never look trusted
         assert "temporarily unavailable" in l3["summary"].lower()
         assert any("manual verification required" in m.lower() for m in l3["missing_critical_info"])
-        # Pass 1 (1 call) + Pass 2 (primary + retry + gemini-2.5-flash + gemini-2.0-flash = 4 calls)
-        assert fake_client.models.generate_content.call_count == 5
+        # Pass 1 (1 call) + Pass 2 (flash-latest, flash-lite-latest, 3.5-flash = 3 calls, no same-model retry)
+        assert fake_client.models.generate_content.call_count == 4
 
     def test_transient_503_retries_and_falls_back_to_secondary_model(self, monkeypatch):
         monkeypatch.setenv("GEMINI_API_KEY", "test-mock-key-fallback")
@@ -244,7 +240,6 @@ class TestMockedGeminiTwoPassPipeline:
         fake_client = MagicMock()
         fake_client.models.generate_content.side_effect = [
             RuntimeError("503 Service Unavailable"),
-            RuntimeError("503 Service Unavailable"),
             SimpleNamespace(parsed=mock_pass1, text=mock_pass1.model_dump_json()),
             SimpleNamespace(parsed=mock_pass2, text=mock_pass2.model_dump_json()),
         ]
@@ -261,12 +256,11 @@ class TestMockedGeminiTwoPassPipeline:
         assert res.status_code == 200
         body = res.json()
         assert body["verification"]["layer3_gemini_auditor"]["trust_score"] == 95
-        # 3rd call (Pass 1 fallback) should have used gemini-2.5-flash
+        # Pass 1 falls straight to Flash-Lite (no sleep, no same-model retry); Pass 2 succeeds on the primary
         called_models = [c.kwargs["model"] for c in fake_client.models.generate_content.call_args_list]
         assert called_models == [
             "gemini-flash-latest",
-            "gemini-flash-latest",
-            "gemini-2.5-flash",
+            "gemini-flash-lite-latest",
             "gemini-flash-latest",
         ]
 
@@ -428,3 +422,19 @@ class TestLayer5ConfirmGateAndOutputs:
         assert recheck["allergy_conflicts"] == []
         assert recheck["triage_level"] == "GREEN_STANDARD"
         assert body["er_handoff_summary"]["triage_level"] == "GREEN_STANDARD"
+
+
+class TestResilienceBudget:
+    def test_spent_time_budget_skips_slow_models_but_keeps_flash_lite(self):
+        """Once the per-pass budget is spent, only the fast last-resort Flash-Lite model is still tried."""
+        from app import gemini_pipeline as gp
+
+        fake_client = MagicMock()
+        ok = SimpleNamespace(parsed=None, text="{}")
+        fake_client.models.generate_content.side_effect = [RuntimeError("503 Service Unavailable"), ok]
+        clock = iter([0.0, gp.PASS_TIME_BUDGET_S + 5, gp.PASS_TIME_BUDGET_S + 5])
+        with patch("app.gemini_pipeline.time.monotonic", side_effect=lambda: next(clock)):
+            res = gp._generate_with_resilience(fake_client, "gemini-3.5-flash", ["x"], MagicMock())
+        assert res is ok
+        called = [c.kwargs["model"] for c in fake_client.models.generate_content.call_args_list]
+        assert called == ["gemini-3.5-flash", "gemini-flash-lite-latest"]

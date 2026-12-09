@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
+from app.locales import DEMO_AUDIT_SUMMARIES
 from app.schemas import (
     AllergyItem,
     AuditorResult,
@@ -15,7 +16,7 @@ from app.schemas import (
     VitalOrLabItem,
 )
 
-DEMO_CASES: Dict[str, Dict[str, Any]] = {
+DEMO_CASES: dict[str, dict[str, Any]] = {
     "en_polypharmacy": {
         "id": "en_polypharmacy",
         "language": "en",
@@ -326,7 +327,7 @@ DEMO_CASES: Dict[str, Dict[str, Any]] = {
 }
 
 
-def list_demo_cases_public() -> List[Dict[str, str]]:
+def list_demo_cases_public() -> list[dict[str, str]]:
     """Return public metadata for GET /api/demo-cases."""
     return [
         {
@@ -341,29 +342,12 @@ def list_demo_cases_public() -> List[Dict[str, str]]:
     ]
 
 
-def get_demo_case(demo_case_id: str) -> Optional[Dict[str, Any]]:
+def get_demo_case(demo_case_id: str) -> dict[str, Any] | None:
     return DEMO_CASES.get(demo_case_id)
 
 
 def get_fallback_auditor_result(demo_case_id: str, language: SupportedLanguage) -> AuditorResult:
     """Realistic Layer 3 auditor summary for offline demo fallback mode."""
-    summaries = {
-        "en": (
-            "Demo fallback audit complete (live Gemini API key not configured). "
-            "All extracted medications, allergies, vitals, and symptoms are grounded with verbatim source quotes. "
-            "Verify exact timing of last doses before ER handoff."
-        ),
-        "hi": (
-            "डेमो फ़ॉलबैक ऑडिट पूर्ण (लाइव Gemini API कुंजी सेट नहीं है)। "
-            "सभी निकाली गई दवाइयाँ, एलर्जी और लक्षण मूल टेक्स्ट उद्धरणों से सत्यापित हैं। "
-            "इमरजेंसी हैंडऑफ़ से पहले आखिरी खुराक का समय अवश्य जांचें।"
-        ),
-        "te": (
-            "డెమో ఫాల్‌బ్యాక్ ఆడిట్ పూర్తయింది (లైవ్ Gemini API కీ కాన్ఫిగర్ చేయబడలేదు). "
-            "అన్ని మందులు, అలెర్జీలు మరియు లక్షణాలు అసలు టెక్స్ట్ కోట్‌లతో ధృవీకరించబడ్డాయి. "
-            "అత్యవసర హ్యాండ్‌ఆఫ్ ముందు చివరి డోస్ సమయాన్ని నిర్ధారించండి."
-        ),
-    }
     missing_map = {
         "en_polypharmacy": ["Recent INR / hemoglobin lab values", "Exact time of last Warfarin and Augmentin doses"],
         "hi_chest_pain": ["Baseline ECG & SpO2 reading", "Known drug allergies (not mentioned in call)"],
@@ -372,7 +356,7 @@ def get_fallback_auditor_result(demo_case_id: str, language: SupportedLanguage) 
     return AuditorResult(
         passed=True,
         trust_score=93,
-        summary=summaries.get(language, summaries["en"]),
+        summary=DEMO_AUDIT_SUMMARIES.get(language, DEMO_AUDIT_SUMMARIES["en"]),
         discrepancies=[],
         missing_critical_info=missing_map.get(demo_case_id, ["Verify last medication dose times"]),
     )

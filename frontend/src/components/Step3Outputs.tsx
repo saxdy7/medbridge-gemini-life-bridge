@@ -174,9 +174,25 @@ export function Step3Outputs({
               <p className="text-xs opacity-95">{t("emergencyCalloutDesc")}</p>
             </div>
           </div>
-          <span className="rounded-full bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-800">
-            {t("triageLevelLabel")}: {triage}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-800">
+              {t("triageLevelLabel")}: {triage}
+            </span>
+            <a
+              href="tel:112"
+              className="no-print inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-red-800 shadow-sm transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-95"
+            >
+              <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("callEmergencyBtn")}
+            </a>
+            <a
+              href="tel:108"
+              className="no-print inline-flex min-h-[36px] items-center rounded-full border border-white/70 px-3.5 py-1.5 text-xs font-bold text-white transition-transform hover:scale-[1.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-95"
+              aria-label={t("callAmbulanceLabel")}
+            >
+              108
+            </a>
+          </div>
         </div>
 
         {combinedAlerts.length === 0 ? (

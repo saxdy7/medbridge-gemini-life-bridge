@@ -51,3 +51,6 @@ Thumbs.db
 
 # Local tool config
 .claude/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

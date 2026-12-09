@@ -2,7 +2,7 @@
 
 import React from "react";
 import { AlertTriangle, CheckCircle2, Lock, Plus, ShieldAlert, Trash2 } from "lucide-react";
-import { translate } from "@/lib/i18n";
+import { languageLabel, translate } from "@/lib/i18n";
 import type {
   AnalyzeResponse,
   ClinicalAlert,
@@ -99,6 +99,8 @@ export function AlertCard({
   );
 }
 
+const LANGUAGE_LABELS: Record<string, string> = { en: "English", hi: "हिन्दी", te: "తెలుగు" };
+
 export function Step2Verify({
   lang,
   analysis,
@@ -181,6 +183,15 @@ export function Step2Verify({
         </h2>
         <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{t("step2Desc")}</p>
       </div>
+
+      {analysis.language !== lang && (
+        <p
+          role="status"
+          className="rounded-xl border border-blue-300 bg-blue-50/90 px-4 py-2.5 text-xs font-semibold text-blue-800 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200"
+        >
+          {t("analysisLangNotice", { lang: languageLabel(analysis.language) })}
+        </p>
+      )}
 
       {/* 5-Layer Verification Matrix */}
       <div className="glass-card rounded-card p-5">
@@ -362,7 +373,7 @@ export function Step2Verify({
             <div className="flex flex-col gap-2.5">
               {extracted.medications.map((med, idx) => (
                 <div key={idx} className="surface-muted flex flex-col gap-2 rounded-xl p-3">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.4fr_0.85fr_0.85fr_auto]">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_auto]">
                     <input
                       type="text"
                       value={med.name}
@@ -373,7 +384,7 @@ export function Step2Verify({
                         next[idx] = { ...med, name: e.target.value, generic_name: "" };
                         onExtractedChange({ ...extracted, medications: next });
                       }}
-                      className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
+                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
                     />
                     <input
                       type="text"
@@ -385,7 +396,7 @@ export function Step2Verify({
                         next[idx] = { ...med, dose: e.target.value };
                         onExtractedChange({ ...extracted, medications: next });
                       }}
-                      className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
+                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
                     />
                     <input
                       type="text"
@@ -397,11 +408,12 @@ export function Step2Verify({
                         next[idx] = { ...med, frequency: e.target.value };
                         onExtractedChange({ ...extracted, medications: next });
                       }}
-                      className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
+                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
                     />
                     <button
                       type="button"
-                      aria-label={t("removeItem")}
+                      aria-label={`${t("removeItem")}: ${med.name || `#${idx + 1}`}`}
+                      title={`${t("removeItem")}: ${med.name || `#${idx + 1}`}`}
                       onClick={() => {
                         const next = extracted.medications.filter((_, i) => i !== idx);
                         onExtractedChange({ ...extracted, medications: next });
@@ -455,7 +467,7 @@ export function Step2Verify({
             <div className="flex flex-col gap-2.5">
               {extracted.allergies.map((al, idx) => (
                 <div key={idx} className="surface-muted flex flex-col gap-2 rounded-xl p-3">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.2fr_1.2fr_auto]">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_auto]">
                     <input
                       type="text"
                       value={al.substance}
@@ -466,7 +478,7 @@ export function Step2Verify({
                         next[idx] = { ...al, substance: e.target.value };
                         onExtractedChange({ ...extracted, allergies: next });
                       }}
-                      className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
+                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
                     />
                     <input
                       type="text"
@@ -478,11 +490,12 @@ export function Step2Verify({
                         next[idx] = { ...al, reaction: e.target.value };
                         onExtractedChange({ ...extracted, allergies: next });
                       }}
-                      className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
+                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
                     />
                     <button
                       type="button"
-                      aria-label={t("removeItem")}
+                      aria-label={`${t("removeItem")}: ${al.substance || `#${idx + 1}`}`}
+                      title={`${t("removeItem")}: ${al.substance || `#${idx + 1}`}`}
                       onClick={() => {
                         const next = extracted.allergies.filter((_, i) => i !== idx);
                         onExtractedChange({ ...extracted, allergies: next });

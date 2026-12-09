@@ -62,6 +62,7 @@ export default function MedBridgePage() {
   const [disclaimer, setDisclaimer] = useState<string | null>(null);
 
   // Banners & ARIA live region
+  const bannerRef = useRef<HTMLDivElement | null>(null);
   const [banner, setBanner] = useState<{ text: string; tone: "error" | "success" | "info" } | null>(
     null,
   );
@@ -69,6 +70,13 @@ export default function MedBridgePage() {
 
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
     translate(lang, key, params);
+
+  useEffect(() => {
+    if (banner && bannerRef.current) {
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      bannerRef.current.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    }
+  }, [banner]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -391,9 +399,10 @@ export default function MedBridgePage() {
 
         {banner && (
           <div
+            ref={bannerRef}
             role="alert"
             aria-live="assertive"
-            className={`no-print mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-semibold ${
+            className={`no-print mb-4 flex scroll-mt-32 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-semibold ${
               banner.tone === "error"
                 ? "border-red-300 bg-red-50/90 text-red-800 dark:border-red-500/40 dark:bg-red-500/20 dark:text-red-200"
                 : banner.tone === "success"
@@ -498,7 +507,15 @@ export default function MedBridgePage() {
       </main>
 
       <footer className="mx-auto max-w-6xl border-t border-black/10 px-4 py-5 text-xs text-neutral-600 dark:border-white/10 dark:text-neutral-400">
-        {disclaimer || t("disclaimerDefault")}
+        <p>{disclaimer || t("disclaimerDefault")}</p>
+        <p className="no-print mt-2">
+          <a
+            href="tel:112"
+            className="font-semibold text-red-700 underline underline-offset-2 hover:text-red-800 dark:text-red-400"
+          >
+            {t("callEmergencyBtn")}
+          </a>
+        </p>
       </footer>
     </div>
   );

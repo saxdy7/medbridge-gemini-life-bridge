@@ -73,9 +73,7 @@ class TestDrugDrugInteractions:
         res = run_safety_engine(extracted)
         assert res.triage_level == "RED_IMMEDIATE"
         assert any(
-            a.severity == "CRITICAL"
-            and a.category == "DRUG_INTERACTION"
-            and "nitrate" in a.title.lower()
+            a.severity == "CRITICAL" and a.category == "DRUG_INTERACTION" and "nitrate" in a.title.lower()
             for a in res.drug_interactions
         )
 
@@ -89,9 +87,7 @@ class TestDrugDrugInteractions:
         res = run_safety_engine(extracted)
         assert res.triage_level == "ORANGE_URGENT"
         assert any(
-            a.severity == "HIGH"
-            and a.category == "DRUG_INTERACTION"
-            and "clopidogrel" in a.title.lower()
+            a.severity == "HIGH" and a.category == "DRUG_INTERACTION" and "clopidogrel" in a.title.lower()
             for a in res.drug_interactions
         )
 
@@ -105,9 +101,7 @@ class TestDrugDrugInteractions:
         res = run_safety_engine(extracted)
         assert res.triage_level == "ORANGE_URGENT"
         assert any(
-            a.severity == "HIGH"
-            and a.category == "DUPLICATE_THERAPY"
-            and "paracetamol" in a.title.lower()
+            a.severity == "HIGH" and a.category == "DUPLICATE_THERAPY" and "paracetamol" in a.title.lower()
             for a in res.drug_interactions
         )
 
@@ -125,10 +119,7 @@ class TestDrugDrugInteractions:
             ],
         )
         res = run_safety_engine(extracted)
-        assert any(
-            a.severity == "HIGH" and a.category == "RENAL_CONTRAINDICATION"
-            for a in res.drug_interactions
-        )
+        assert any(a.severity == "HIGH" and a.category == "RENAL_CONTRAINDICATION" for a in res.drug_interactions)
 
 
 class TestAllergyCrossReactivity:

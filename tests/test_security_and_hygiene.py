@@ -81,10 +81,7 @@ class TestUploadGuards:
 
     def test_rejects_more_than_max_files(self):
         tiny_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
-        uploads = [
-            ("files", (f"img_{i}.png", tiny_png, "image/png"))
-            for i in range(MAX_FILES + 1)
-        ]
+        uploads = [("files", (f"img_{i}.png", tiny_png, "image/png")) for i in range(MAX_FILES + 1)]
         res = client.post(
             "/api/analyze",
             data={"demo_case_id": "en_polypharmacy", "language": "en"},
@@ -99,11 +96,7 @@ class TestZeroDiskStorage:
 
         def _snapshot_files() -> set[Path]:
             excluded = {".venv", "__pycache__", ".pytest_cache", ".git", "node_modules", ".next", "out"}
-            return {
-                p
-                for p in REPO_ROOT.rglob("*")
-                if p.is_file() and not any(part in excluded for part in p.parts)
-            }
+            return {p for p in REPO_ROOT.rglob("*") if p.is_file() and not any(part in excluded for part in p.parts)}
 
         before = _snapshot_files()
 
@@ -170,7 +163,21 @@ class TestRepositoryHygieneAndSecrets:
             re.compile(r"GEMINI_API_KEY\s*=\s*['\"]?[A-Za-z0-9_\-\.]{25,}['\"]?"),
         ]
         excluded_dirs = {".venv", "__pycache__", ".pytest_cache", ".git", "node_modules", ".next", "out"}
-        text_extensions = {".py", ".html", ".css", ".js", ".mjs", ".ts", ".tsx", ".json", ".md", ".sh", ".ps1", ".txt", ".example"}
+        text_extensions = {
+            ".py",
+            ".html",
+            ".css",
+            ".js",
+            ".mjs",
+            ".ts",
+            ".tsx",
+            ".json",
+            ".md",
+            ".sh",
+            ".ps1",
+            ".txt",
+            ".example",
+        }
 
         for path in REPO_ROOT.rglob("*"):
             if not path.is_file():

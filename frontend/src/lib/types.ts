@@ -1,4 +1,4 @@
-export type SupportedLanguage = "en" | "hi" | "te";
+export type SupportedLanguage = "en" | "hi" | "te" | "ta" | "kn" | "ml" | "mr" | "bn" | "gu";
 export type SeverityLevel = "CRITICAL" | "HIGH" | "MODERATE" | "LOW" | "INFO";
 export type TriageLevel = "RED_IMMEDIATE" | "ORANGE_URGENT" | "YELLOW_DELAYED" | "GREEN_STANDARD";
 

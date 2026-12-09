@@ -11,8 +11,10 @@ Pure-Python, zero-LLM, deterministic clinical verification rules:
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
+from app.locales import ALERT_TEXT
 from app.schemas import (
     ClinicalAlert,
     ExtractedMedicalData,
@@ -24,7 +26,7 @@ from app.schemas import (
 )
 
 # Brand / alias -> (list of generic active ingredients, drug class)
-BRAND_TO_GENERICS: Dict[str, Tuple[List[str], str]] = {
+BRAND_TO_GENERICS: dict[str, tuple[list[str], str]] = {
     # Antiplatelets / Anticoagulants
     "ecosprin": (["aspirin"], "antiplatelet_nsaid"),
     "disprin": (["aspirin"], "antiplatelet_nsaid"),
@@ -143,49 +145,37 @@ PENICILLINS = {"penicillin", "amoxicillin", "ampicillin"}
 SULFONAMIDES = {"sulfamethoxazole", "celecoxib", "sulfasalazine"}
 
 
-def normalize_medication_name(raw_name: str, existing_generic: str = "") -> Tuple[List[str], str]:
-    """Normalize a brand or generic medication string into generic active ingredient(s) and drug class."""
-    candidates = [raw_name or "", existing_generic or ""]
-    found_generics: List[str] = []
-    found_class = ""
+_BRANDS_BY_LENGTH = sorted(BRAND_TO_GENERICS.items(), key=lambda kv: -len(kv[0]))
 
-    for text in candidates:
+
+def _lookup_brand(cleaned: str) -> list[tuple[list[str], str]]:
+    """Match a cleaned medication string to brand entries: exact, then per-token, then longest substring."""
+    if cleaned in BRAND_TO_GENERICS:
+        return [BRAND_TO_GENERICS[cleaned]]
+    token_hits = [BRAND_TO_GENERICS[tok] for tok in cleaned.split() if tok in BRAND_TO_GENERICS]
+    if token_hits:
+        return token_hits
+    # Longest keys first to avoid partial collisions like 'pan' in 'pantoprazole'
+    for key, entry in _BRANDS_BY_LENGTH:
+        if len(key) >= 4 and key in cleaned:
+            return [entry]
+    return []
+
+
+def normalize_medication_name(raw_name: str, existing_generic: str = "") -> tuple[list[str], str]:
+    """Normalize a brand or generic medication string into generic active ingredient(s) and drug class."""
+    found_generics: list[str] = []
+    found_class = ""
+    for text in (raw_name or "", existing_generic or ""):
         cleaned = re.sub(r"[^a-zA-Z\s]", " ", text.lower()).strip()
         if not cleaned:
             continue
-        # Direct full-string match
-        if cleaned in BRAND_TO_GENERICS:
-            gens, dclass = BRAND_TO_GENERICS[cleaned]
-            for g in gens:
-                if g not in found_generics:
-                    found_generics.append(g)
-            if not found_class:
-                found_class = dclass
-            continue
-        # Token / substring match (longest keys first to avoid partial collisions like 'pan' in 'pantoprazole')
-        tokens = cleaned.split()
-        for tok in tokens:
-            if tok in BRAND_TO_GENERICS:
-                gens, dclass = BRAND_TO_GENERICS[tok]
-                for g in gens:
-                    if g not in found_generics:
-                        found_generics.append(g)
-                if not found_class:
-                    found_class = dclass
-        if not found_generics:
-            for key, (gens, dclass) in sorted(BRAND_TO_GENERICS.items(), key=lambda kv: -len(kv[0])):
-                if len(key) >= 4 and key in cleaned:
-                    for g in gens:
-                        if g not in found_generics:
-                            found_generics.append(g)
-                    if not found_class:
-                        found_class = dclass
-                    break
+        for gens, dclass in _lookup_brand(cleaned):
+            found_generics.extend(g for g in gens if g not in found_generics)
+            found_class = found_class or dclass
 
     if not found_generics:
-        fallback = (existing_generic or raw_name or "unknown").strip().lower()
-        found_generics = [fallback]
-
+        found_generics = [(existing_generic or raw_name or "unknown").strip().lower()]
     return found_generics, found_class
 
 
@@ -231,10 +221,10 @@ def verify_quote_grounding(
     """
     total_facts = 0
     grounded_count = 0
-    ungrounded: List[str] = []
+    ungrounded: list[str] = []
     check_against_text = bool(source_text.strip()) and not has_attachments
 
-    def _check(label: str, quote: Optional[str]) -> None:
+    def _check(label: str, quote: str | None) -> None:
         nonlocal total_facts, grounded_count
         total_facts += 1
         q = (quote or "").strip()
@@ -267,7 +257,7 @@ def verify_quote_grounding(
     )
 
 
-def _extract_creatinine_value(extracted: ExtractedMedicalData, raw_text: str) -> Optional[float]:
+def _extract_creatinine_value(extracted: ExtractedMedicalData, raw_text: str) -> float | None:
     """Parse serum creatinine in mg/dL from vitals_and_labs or raw text."""
     for item in extracted.vitals_and_labs:
         if any(k in item.name.lower() for k in ("creatinine", "creat", "scr", "cr")):
@@ -284,10 +274,10 @@ def _extract_creatinine_value(extracted: ExtractedMedicalData, raw_text: str) ->
     return None
 
 
-def _extract_bp_values(extracted: ExtractedMedicalData, raw_text: str) -> List[Tuple[int, int, str]]:
+def _extract_bp_values(extracted: ExtractedMedicalData, raw_text: str) -> list[tuple[int, int, str]]:
     """Extract (systolic, diastolic, evidence) tuples from vitals_and_labs and raw_text."""
-    results: List[Tuple[int, int, str]] = []
-    seen: Set[Tuple[int, int]] = set()
+    results: list[tuple[int, int, str]] = []
+    seen: set[tuple[int, int]] = set()
     for item in extracted.vitals_and_labs:
         if any(k in item.name.lower() for k in ("bp", "blood pressure", "बीपी", "రక్తపోటు")):
             m = re.search(r"(\d{2,3})\s*/\s*(\d{2,3})", item.value)
@@ -296,7 +286,9 @@ def _extract_bp_values(extracted: ExtractedMedicalData, raw_text: str) -> List[T
                 if (sbp, dbp) not in seen and 40 <= sbp <= 300 and 20 <= dbp <= 200:
                     seen.add((sbp, dbp))
                     results.append((sbp, dbp, f"BP {sbp}/{dbp} mmHg"))
-    for m in re.finditer(r"(?:bp|blood pressure|बीपी|రక్తపోటు)[^0-9]{0,12}(\d{2,3})\s*/\s*(\d{2,3})", raw_text, re.IGNORECASE):
+    for m in re.finditer(
+        r"(?:bp|blood pressure|बीपी|రక్తపోటు)[^0-9]{0,12}(\d{2,3})\s*/\s*(\d{2,3})", raw_text, re.IGNORECASE
+    ):
         sbp, dbp = int(m.group(1)), int(m.group(2))
         if (sbp, dbp) not in seen and 40 <= sbp <= 300 and 20 <= dbp <= 200:
             seen.add((sbp, dbp))
@@ -304,9 +296,9 @@ def _extract_bp_values(extracted: ExtractedMedicalData, raw_text: str) -> List[T
     return results
 
 
-def _extract_spo2_values(extracted: ExtractedMedicalData, raw_text: str) -> List[Tuple[int, str]]:
-    results: List[Tuple[int, str]] = []
-    seen: Set[int] = set()
+def _extract_spo2_values(extracted: ExtractedMedicalData, raw_text: str) -> list[tuple[int, str]]:
+    results: list[tuple[int, str]] = []
+    seen: set[int] = set()
     for item in extracted.vitals_and_labs:
         if any(k in item.name.lower() for k in ("spo2", "oxygen", "o2 sat", "saturation")):
             m = re.search(r"(\d{2,3})", item.value)
@@ -323,8 +315,8 @@ def _extract_spo2_values(extracted: ExtractedMedicalData, raw_text: str) -> List
     return results
 
 
-def _extract_temp_f(extracted: ExtractedMedicalData, raw_text: str) -> List[Tuple[float, str]]:
-    results: List[Tuple[float, str]] = []
+def _extract_temp_f(extracted: ExtractedMedicalData, raw_text: str) -> list[tuple[float, str]]:
+    results: list[tuple[float, str]] = []
     for item in extracted.vitals_and_labs:
         if any(k in item.name.lower() for k in ("temp", "fever", "temperature", "बुखार", "జ్వరం")):
             m = re.search(r"(\d{2,3}(?:\.\d+)?)", item.value)
@@ -339,300 +331,261 @@ def _extract_temp_f(extracted: ExtractedMedicalData, raw_text: str) -> List[Tupl
     return results
 
 
-def _localized_text(lang: SupportedLanguage, en: str, hi: str, te: str) -> str:
-    if lang == "hi":
-        return hi
-    if lang == "te":
-        return te
-    return en
+def _alert_text(lang: SupportedLanguage, key: str, **params: object) -> dict[str, str]:
+    """Localised title / message / action for an alert, falling back to English for any missing language."""
+    entry = ALERT_TEXT[key]
+    title, message, action = entry.get(lang) or entry["en"]
+    return {
+        "title": title.format(**params),
+        "message": message.format(**params),
+        "action": action.format(**params),
+    }
 
 
-def run_safety_engine(
-    extracted: ExtractedMedicalData,
-    raw_text: str = "",
-    language: SupportedLanguage = "en",
-) -> SafetyEngineResult:
-    """Layer 4: Deterministic clinical rule engine for drug interactions, allergy conflicts, and red flags."""
-    drug_interactions: List[ClinicalAlert] = []
-    allergy_conflicts: List[ClinicalAlert] = []
-    red_flags: List[ClinicalAlert] = []
-    normalized_meds: List[NormalizedMedicationInfo] = []
+@dataclass
+class _RuleContext:
+    """Everything a clinical rule needs, computed once per analysis."""
 
-    # Track generic -> list of original medication labels
-    generic_to_originals: Dict[str, List[str]] = {}
-    all_generics: Set[str] = set()
+    language: SupportedLanguage
+    extracted: ExtractedMedicalData
+    raw_text: str
+    all_generics: set[str]
+    generic_to_originals: dict[str, list[str]]
+    combined_l: str
+    normalized_meds: list[NormalizedMedicationInfo] = field(default_factory=list)
 
+    @property
+    def active_anticoags(self) -> set[str]:
+        return self.all_generics & ANTICOAGULANTS
+
+    @property
+    def active_nsaids(self) -> set[str]:
+        return self.all_generics & NSAIDS
+
+    @property
+    def has_aspirin(self) -> bool:
+        return "aspirin" in self.all_generics
+
+    def ev(self, generics_subset: set[str]) -> list[str]:
+        """Human-readable evidence labels ("Brand (generic)") for a set of generics."""
+        items: list[str] = []
+        for g in sorted(generics_subset):
+            for orig in self.generic_to_originals.get(g, []):
+                label = f"{orig} ({g})" if g not in orig.lower() else orig
+                if label not in items:
+                    items.append(label)
+        return items
+
+
+def _build_context(extracted: ExtractedMedicalData, raw_text: str, language: SupportedLanguage) -> _RuleContext:
+    """Normalise every medication once and assemble the shared rule context."""
+    normalized_meds: list[NormalizedMedicationInfo] = []
+    generic_to_originals: dict[str, list[str]] = {}
+    all_generics: set[str] = set()
     for med in extracted.medications:
         gens, dclass = normalize_medication_name(med.name, med.generic_name)
         primary_generic = " + ".join(gens)
         if not med.generic_name:
             med.generic_name = primary_generic
         normalized_meds.append(
-            NormalizedMedicationInfo(
-                original_name=med.name,
-                generic_name=primary_generic,
-                drug_class=dclass,
-            )
+            NormalizedMedicationInfo(original_name=med.name, generic_name=primary_generic, drug_class=dclass)
         )
         for g in gens:
             all_generics.add(g)
             generic_to_originals.setdefault(g, []).append(med.name)
 
-    def _ev(generics_subset: Set[str]) -> List[str]:
-        items: List[str] = []
-        for g in sorted(generics_subset):
-            for orig in generic_to_originals.get(g, []):
-                label = f"{orig} ({g})" if g not in orig.lower() else orig
-                if label not in items:
-                    items.append(label)
-        return items
+    combined = " ".join(
+        [
+            raw_text or "",
+            extracted.chief_complaint or "",
+            " ".join(s.description for s in extracted.symptoms),
+            " ".join(f"{v.name} {v.value} {v.unit}" for v in extracted.vitals_and_labs),
+        ]
+    )
+    return _RuleContext(
+        language=language,
+        extracted=extracted,
+        raw_text=raw_text,
+        all_generics=all_generics,
+        generic_to_originals=generic_to_originals,
+        combined_l=combined.lower(),
+        normalized_meds=normalized_meds,
+    )
 
-    # --- 1. DRUG-DRUG INTERACTIONS ---
-    active_anticoags = all_generics & ANTICOAGULANTS
-    active_nsaids = all_generics & NSAIDS
-    has_aspirin = "aspirin" in all_generics
 
-    # Rule DDI-1: Warfarin/Acitrom + Aspirin or NSAIDs -> CRITICAL bleeding
+def _rule_bleeding_risk(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-1: Warfarin/Acitrom + Aspirin or NSAIDs -> CRITICAL bleeding."""
+    language = ctx.language
+    _ev = ctx.ev
+    active_anticoags = ctx.active_anticoags
+    active_nsaids = ctx.active_nsaids
+    has_aspirin = ctx.has_aspirin
+    out: list[ClinicalAlert] = []
     if active_anticoags and (has_aspirin or active_nsaids):
         offending = active_anticoags | ({"aspirin"} if has_aspirin else set()) | active_nsaids
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="CRITICAL",
                 category="DRUG_INTERACTION",
-                title=_localized_text(
-                    language,
-                    "Severe Bleeding Risk: Anticoagulant + Aspirin/NSAID",
-                    "गंभीर रक्तस्राव जोखिम: एंटीकोआगुलेंट + एस्पिरिन/NSAID",
-                    "తీవ్ర రక్తస్రావం ప్రమాదం: యాంటీకోగ్యులెంట్ + ఆస్పిరిన్/NSAID",
-                ),
-                message=_localized_text(
-                    language,
-                    "Concurrent use of Warfarin/Acenocoumarol with Aspirin and/or NSAIDs markedly increases the risk of life-threatening GI or intracranial hemorrhage.",
-                    "वारफारिन/एसिट्रोम के साथ एस्पिरिन या NSAID (ब्रूफेन/डाइक्लोफेनाक) लेने से जानलेवा आंतरिक रक्तस्राव का खतरा बहुत बढ़ जाता है।",
-                    "వార్ఫారిన్/అసిట్రోమ్‌తో ఆస్పిరిన్ లేదా NSAID (బ్రూఫెన్/డైక్లోఫెనాక్) తీసుకోవడం వల్ల ప్రాణాంతక అంతర్గత రక్తస్రావం ప్రమాదం పెరుగుతుంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Hold NSAIDs immediately, notify ER/physician urgently, and check INR/CBC for bleeding.",
-                    "NSAID तुरंत रोकें, डॉक्टर/इमरजेंसी को तुरंत बताएं और INR/रक्तस्राव की जांच कराएं।",
-                    "NSAID మందులను వెంటనే ఆపండి, అత్యవసర వైద్యుడికి తెలియజేయండి మరియు INR/రక్తస్రావం పరీక్షించండి.",
-                ),
+                **_alert_text(language, "bleeding_risk"),
                 matched_evidence=_ev(offending),
             )
         )
+    return out
 
-    # Rule DDI-2: Nitrates + PDE5 inhibitors (Sildenafil/Tadalafil) -> CRITICAL fatal hypotension
+
+def _rule_nitrate_pde5(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-2: Nitrates + PDE5 inhibitors (Sildenafil/Tadalafil) -> CRITICAL fatal hypotension."""
+    language = ctx.language
+    all_generics = ctx.all_generics
+    _ev = ctx.ev
+    out: list[ClinicalAlert] = []
     active_nitrates = all_generics & NITRATES
     active_pde5 = all_generics & PDE5_INHIBITORS
     if active_nitrates and active_pde5:
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="CRITICAL",
                 category="DRUG_INTERACTION",
-                title=_localized_text(
-                    language,
-                    "FATAL INTERACTION: Nitrates + Sildenafil/PDE5 Inhibitor",
-                    "जानलेवा ड्रग इंटरैक्शन: नाइट्रेट (Sorbitrate) + सिल्डेनाफिल (Suhagra/Viagra)",
-                    "ప్రాణాంతక ఔషధ చర్య: నైట్రేట్ (Sorbitrate) + సిల్డెనాఫిల్ (Suhagra/Viagra)",
-                ),
-                message=_localized_text(
-                    language,
-                    "Combining Nitroglycerin/Sorbitrate with Sildenafil/Tadalafil causes profound, refractory hypotension, cardiovascular collapse, and death.",
-                    "सॉर्बिट्रेट/नाइट्रोग्लिसरीन के साथ सिल्डेनाफिल (Suhagra/Viagra) लेने से ब्लड प्रेशर अचानक खतरनाक स्तर तक गिर सकता है और हृदय गति रुक सकती है।",
-                    "సార్బిట్రేట్/నైట్రోగ్లిజరిన్‌తో సిల్డెనాఫిల్ (Suhagra/Viagra) కలపడం వల్ల రక్తపోటు ప్రాణాంతకంగా పడిపోయి గుండె ఆగిపోయే ప్రమాదం ఉంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "DO NOT administer nitrates within 24h of Sildenafil (48h of Tadalafil). Alert ER resuscitation team immediately!",
-                    "सिल्डेनाफिल के 24 घंटे के भीतर नाइट्रेट बिल्कुल न दें। तुरंत इमरजेंसी टीम को सूचित करें!",
-                    "సిల్డెనాఫిల్ తీసుకున్న 24 గంటలలోపు నైట్రేట్ ఇవ్వకూడదు. వెంటనే అత్యవసర వైద్య బృందానికి తెలియజేయండి!",
-                ),
+                **_alert_text(language, "nitrate_pde5"),
                 matched_evidence=_ev(active_nitrates | active_pde5),
             )
         )
+    return out
 
-    # Rule DDI-3: Clopidogrel + Omeprazole/Esomeprazole -> HIGH reduced efficacy
+
+def _rule_clopidogrel_ppi(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-3: Clopidogrel + Omeprazole/Esomeprazole -> HIGH reduced efficacy."""
+    language = ctx.language
+    all_generics = ctx.all_generics
+    _ev = ctx.ev
+    out: list[ClinicalAlert] = []
     active_omep = all_generics & OMEPRAZOLE_CLASS
     if "clopidogrel" in all_generics and active_omep:
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="HIGH",
                 category="DRUG_INTERACTION",
-                title=_localized_text(
-                    language,
-                    "Reduced Antiplatelet Efficacy: Clopidogrel + Omeprazole",
-                    "दवा का असर कम: क्लोपिडोग्रेल + ओमेप्राज़ोल",
-                    "మందు ప్రభావం తగ్గుదల: క్లోపిడోగ్రెల్ + ఒమెప్రజోల్",
-                ),
-                message=_localized_text(
-                    language,
-                    "Omeprazole/Esomeprazole inhibits CYP2C19 activation of Clopidogrel, increasing risk of stent thrombosis or recurrent heart attack.",
-                    "ओमेप्राज़ोल (Omez) क्लोपिडोग्रेल के असर को कम करता है, जिससे क्लॉट या हार्ट अटैक का खतरा बढ़ सकता है।",
-                    "ఒమెప్రజోల్ (Omez) క్లోపిడోగ్రెల్ ప్రభావాన్ని తగ్గిస్తుంది, దీనివల్ల రక్తం గడ్డకట్టే ప్రమాదం పెరుగుతుంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Ask physician to substitute Omeprazole with Pantoprazole (Pantocid).",
-                    "डॉक्टर से ओमेप्राज़ोल के स्थान पर पैंटोप्राज़ोल (Pantocid) बदलने की सलाह लें।",
-                    "వైద్యుడిని సంప్రదించి ఒమెప్రజోల్ బదులుగా పాంటోప్రజోల్ (Pantocid) వాడండి.",
-                ),
+                **_alert_text(language, "clopidogrel_ppi"),
                 matched_evidence=_ev({"clopidogrel"} | active_omep),
             )
         )
+    return out
 
-    # Rule DDI-4: Duplicate Paracetamol (e.g. Dolo 650 + Crocin) -> HIGH overdose/hepatotoxicity
+
+def _rule_duplicate_paracetamol(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-4: Duplicate Paracetamol (e.g. Dolo 650 + Crocin) -> HIGH overdose/hepatotoxicity."""
+    language = ctx.language
+    generic_to_originals = ctx.generic_to_originals
+    out: list[ClinicalAlert] = []
     paracetamol_sources = generic_to_originals.get("paracetamol", [])
     if len(paracetamol_sources) >= 2:
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="HIGH",
                 category="DUPLICATE_THERAPY",
-                title=_localized_text(
-                    language,
-                    "Duplicate Paracetamol / Acetaminophen Overdose Risk",
-                    "डुप्लिकेट पैरासिटामोल: लिवर डैमेज/ओवरडोज़ का खतरा",
-                    "డూప్లికేట్ పారాసెటమాల్: లివర్ దెబ్బతినే/ఓవర్‌డోస్ ప్రమాదం",
-                ),
-                message=_localized_text(
-                    language,
-                    f"Multiple paracetamol-containing brands detected ({', '.join(paracetamol_sources)}). Exceeding 4 g/day risks severe liver toxicity.",
-                    f"एक से अधिक पैरासिटामोल ब्रांड पाए गए ({', '.join(paracetamol_sources)})। अधिक खुराक से गंभीर लिवर क्षति हो सकती है।",
-                    f"ఒకటి కంటే ఎక్కువ పారాసెటమాల్ బ్రాండ్లు గుర్తించబడ్డాయి ({', '.join(paracetamol_sources)}). అధిక మోతాదు లివర్‌కు తీవ్ర హాని కలిగిస్తుంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Stop duplicate brand immediately; keep only ONE paracetamol product and verify total daily dose.",
-                    "डुप्लिकेट दवा तुरंत बंद करें; केवल एक ही पैरासिटामोल ब्रांड रखें।",
-                    "డూప్లికేట్ బ్రాండ్‌ను వెంటనే ఆపివేసి, ఒకే పారాసెటమాల్ మందును మాత్రమే కొనసాగించండి.",
-                ),
+                **_alert_text(language, "duplicate_paracetamol", sources=", ".join(paracetamol_sources)),
                 matched_evidence=paracetamol_sources,
             )
         )
+    return out
 
-    # Rule DDI-5: Duplicate NSAIDs (2+ NSAIDs or Aspirin + NSAID without anticoag) -> HIGH GI/renal
+
+def _rule_duplicate_nsaid(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-5: Duplicate NSAIDs (2+ NSAIDs or Aspirin + NSAID without anticoag) -> HIGH GI/renal."""
+    language = ctx.language
+    generic_to_originals = ctx.generic_to_originals
+    active_anticoags = ctx.active_anticoags
+    active_nsaids = ctx.active_nsaids
+    has_aspirin = ctx.has_aspirin
+    out: list[ClinicalAlert] = []
     nsaid_entries = []
     for g in active_nsaids:
         nsaid_entries.extend(generic_to_originals.get(g, []))
     if len(nsaid_entries) >= 2 or (has_aspirin and len(nsaid_entries) >= 1 and not active_anticoags):
         ev_list = list(dict.fromkeys(nsaid_entries + (generic_to_originals.get("aspirin", []) if has_aspirin else [])))
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="HIGH",
                 category="DUPLICATE_THERAPY",
-                title=_localized_text(
-                    language,
-                    "Duplicate NSAID / Aspirin GI Bleeding & Kidney Risk",
-                    "डुप्लिकेट NSAID: पेट में रक्तस्राव और किडनी का खतरा",
-                    "డూప్లికేట్ NSAID: కడుపులో రక్తస్రావం మరియు కిడ్నీ ప్రమాదం",
-                ),
-                message=_localized_text(
-                    language,
-                    "Taking multiple NSAIDs or combining Ibuprofen/Diclofenac with Aspirin increases GI ulcer/bleeding risk and blunts Aspirin cardioprotection.",
-                    "एक साथ कई NSAID या एस्पिरिन के साथ ब्रूफेन/वोवेरान लेने से पेट में अल्सर/रक्तस्राव और किडनी क्षति का खतरा बढ़ता है।",
-                    "ఒకేసారి అనేక NSAIDలు లేదా ఆస్పిరిన్‌తో బ్రూఫెన్/వోవెరాన్ తీసుకోవడం వల్ల కడుపులో రక్తస్రావం మరియు కిడ్నీ ప్రమాదం పెరుగుతుంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Review with clinician to eliminate duplicate NSAID therapy.",
-                    "डुप्लिकेट दर्द निवारक दवा बंद करने के लिए डॉक्टर से परामर्श करें।",
-                    "డూప్లికేట్ నొప్పి నివారణ మందులను ఆపడానికి వైద్యుడిని సంప్రదించండి.",
-                ),
+                **_alert_text(language, "duplicate_nsaid"),
                 matched_evidence=ev_list,
             )
         )
+    return out
 
-    # Rule DDI-6: Triple Whammy (ACEi/ARB + NSAID + Diuretic) -> HIGH AKI
+
+def _rule_triple_whammy(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-6: Triple Whammy (ACEi/ARB + NSAID + Diuretic) -> HIGH AKI."""
+    language = ctx.language
+    all_generics = ctx.all_generics
+    _ev = ctx.ev
+    active_nsaids = ctx.active_nsaids
+    out: list[ClinicalAlert] = []
     active_ace_arb = all_generics & ACEI_ARB
     active_diuretics = all_generics & DIURETICS
     if active_ace_arb and active_nsaids and active_diuretics:
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="HIGH",
                 category="DRUG_INTERACTION",
-                title=_localized_text(
-                    language,
-                    "Triple Whammy Nephrotoxicity (ACEi/ARB + NSAID + Diuretic)",
-                    "किडनी पर गंभीर खतरा (ACEi/ARB + NSAID + Diuretic)",
-                    "కిడ్నీ వైఫల్యం ప్రమాదం (ACEi/ARB + NSAID + Diuretic)",
-                ),
-                message=_localized_text(
-                    language,
-                    "Combining an ACEi/ARB, NSAID, and Diuretic sharply raises the risk of Acute Kidney Injury (AKI).",
-                    "ब्लड प्रेशर की दवा (Telma/Ramipril), दर्द की दवा (NSAID) और डाइयूरेटिक (Lasix) एक साथ लेने से किडनी फेल होने का खतरा बढ़ता है।",
-                    "బీపీ మందు (Telma/Ramipril), NSAID మరియు డైయూరెటిక్ (Lasix) కలిపి వాడటం వల్ల అక్యూట్ కిడ్నీ ఇంజురీ ప్రమాదం పెరుగుతుంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Avoid NSAIDs and check serum creatinine / eGFR promptly.",
-                    "NSAID से बचें और तुरंत सीरम क्रिएटिनिन/किडनी फंक्शन जांचें।",
-                    "NSAIDలను నివారించి, వెంటనే సీరం క్రియాటినిన్ / eGFR పరీక్షించండి.",
-                ),
+                **_alert_text(language, "triple_whammy"),
                 matched_evidence=_ev(active_ace_arb | active_nsaids | active_diuretics),
             )
         )
+    return out
 
-    # Rule DDI-7: SSRI + Tramadol -> HIGH Serotonin Syndrome
+
+def _rule_ssri_tramadol(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-7: SSRI + Tramadol -> HIGH Serotonin Syndrome."""
+    language = ctx.language
+    all_generics = ctx.all_generics
+    _ev = ctx.ev
+    out: list[ClinicalAlert] = []
     active_ssris = all_generics & SSRIS
     if active_ssris and "tramadol" in all_generics:
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="HIGH",
                 category="DRUG_INTERACTION",
-                title=_localized_text(
-                    language,
-                    "Serotonin Syndrome & Seizure Risk: SSRI + Tramadol",
-                    "सेरोटोनिन सिंड्रोम का खतरा: SSRI + ट्रामाडोल",
-                    "సెరోటోనిన్ సిండ్రోమ్ ప్రమాదం: SSRI + ట్రామడాల్",
-                ),
-                message=_localized_text(
-                    language,
-                    "Co-administration of Tramadol with an SSRI increases risk of serotonin toxicity and seizures.",
-                    "SSRI और ट्रामाडोल को साथ लेने से सेरोटोनिन सिंड्रोम और दौरे का खतरा बढ़ता है।",
-                    "SSRI మరియు ట్రామడాల్ కలిపి తీసుకోవడం వల్ల సెరోటోనిన్ టాక్సిసిటీ మరియు ఫిట్స్ ప్రమాదం పెరుగుతుంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Substitute Tramadol with a non-serotonergic analgesic under clinician supervision.",
-                    "डॉक्टर की सलाह से ट्रामाडोल के स्थान पर सुरक्षित विकल्प चुनें।",
-                    "వైద్యుడి పర్యవేక్షణలో ట్రామడాల్ బదులుగా సురక్షిత ప్రత్యామ్నాయాన్ని వాడండి.",
-                ),
+                **_alert_text(language, "ssri_tramadol"),
                 matched_evidence=_ev(active_ssris | {"tramadol"}),
             )
         )
+    return out
 
-    # Rule DDI-8: Metformin + Elevated Creatinine (>= 1.5 mg/dL) -> HIGH Lactic Acidosis
+
+def _rule_metformin_renal(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """Rule DDI-8: Metformin + Elevated Creatinine (>= 1.5 mg/dL) -> HIGH Lactic Acidosis."""
+    language = ctx.language
+    all_generics = ctx.all_generics
+    _ev = ctx.ev
+    extracted = ctx.extracted
+    raw_text = ctx.raw_text
+    out: list[ClinicalAlert] = []
     creatinine_val = _extract_creatinine_value(extracted, raw_text)
     if "metformin" in all_generics and creatinine_val is not None and creatinine_val >= 1.5:
-        drug_interactions.append(
+        out.append(
             ClinicalAlert(
                 severity="HIGH",
                 category="RENAL_CONTRAINDICATION",
-                title=_localized_text(
-                    language,
-                    f"Metformin Renal Contraindication (Creatinine {creatinine_val} mg/dL)",
-                    f"मेटफॉर्मिन किडनी चेतावनी (क्रिएटिनिन {creatinine_val} mg/dL)",
-                    f"మెట్‌ఫార్మిన్ కిడ్నీ హెచ్చరిక (క్రియాటినిన్ {creatinine_val} mg/dL)",
-                ),
-                message=_localized_text(
-                    language,
-                    f"Elevated serum creatinine ({creatinine_val} mg/dL) with Metformin carries a high risk of life-threatening lactic acidosis.",
-                    f"बढ़े हुए सीरम क्रिएटिनिन ({creatinine_val} mg/dL) में मेटफॉर्मिन (Glycomet) लेने से खतरनाक लैक्टिक एसिडोसिस का जोखिम होता है।",
-                    f"అధిక సీరం క్రియాటినిన్ ({creatinine_val} mg/dL) ఉన్నప్పుడు మెట్‌ఫార్మిన్ (Glycomet) తీసుకోవడం వల్ల ప్రాణాంతక లాక్టిక్ అసిడోసిస్ ప్రమాదం ఉంది.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Hold Metformin immediately and consult physician for eGFR assessment and renal-safe glucose control.",
-                    "मेटफॉर्मिन तुरंत रोकें और डॉक्टर से eGFR जांच व सुरक्षित शुगर दवा पर सलाह लें।",
-                    "మెట్‌ఫార్మిన్‌ను వెంటనే ఆపి, eGFR పరీక్ష మరియు కిడ్నీకి సురక్షితమైన షుగర్ మందు కోసం వైద్యుడిని సంప్రదించండి.",
-                ),
-                matched_evidence=_ev({"metformin"}) + [f"Serum Creatinine: {creatinine_val} mg/dL"],
+                **_alert_text(language, "metformin_renal", creatinine=creatinine_val),
+                matched_evidence=[*_ev({"metformin"}), f"Serum Creatinine: {creatinine_val} mg/dL"],
             )
         )
+    return out
 
-    # --- 2. ALLERGY CROSS-REACTIVITY ---
+
+def _rule_allergy_conflicts(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """--- 2. ALLERGY CROSS-REACTIVITY ---."""
+    language = ctx.language
+    all_generics = ctx.all_generics
+    _ev = ctx.ev
+    extracted = ctx.extracted
+    out: list[ClinicalAlert] = []
     for allergy in extracted.allergies:
         sub_l = allergy.substance.lower()
-        matched_drugs: Set[str] = set()
+        matched_drugs: set[str] = set()
         cross_reason = ""
 
         # Penicillin cross-reactivity
@@ -666,52 +619,59 @@ def run_safety_engine(
 
         if matched_drugs:
             drug_labels = _ev(matched_drugs)
-            allergy_conflicts.append(
+            out.append(
                 ClinicalAlert(
                     severity="CRITICAL",
                     category="ALLERGY_CONFLICT",
-                    title=_localized_text(
+                    **_alert_text(
                         language,
-                        f"CRITICAL ALLERGY CONFLICT: {allergy.substance} vs {', '.join(drug_labels)}",
-                        f"गंभीर एलर्जी टकराव: {allergy.substance} बनाम {', '.join(drug_labels)}",
-                        f"తీవ్ర అలెర్జీ విరుద్ధం: {allergy.substance} vs {', '.join(drug_labels)}",
+                        "allergy_conflict",
+                        substance=allergy.substance,
+                        drugs=", ".join(drug_labels),
+                        reaction=allergy.reaction or "reported reaction",
+                        reason=cross_reason,
                     ),
-                    message=_localized_text(
-                        language,
-                        f"Patient has documented {allergy.substance} allergy ({allergy.reaction or 'reported reaction'}). Prescribed {', '.join(drug_labels)} triggers {cross_reason} — high risk of anaphylaxis.",
-                        f"मरीज को {allergy.substance} से एलर्जी है। लिखी गई दवा {', '.join(drug_labels)} से गंभीर एलर्जी/एनाफिलेक्सिस का खतरा है।",
-                        f"రోగికి {allergy.substance} అలెర్జీ ఉంది. రాసిన మందు {', '.join(drug_labels)} తీవ్రమైన అలెర్జీ/అనాఫిలాక్సిస్ ప్రమాదాన్ని కలిగిస్తుంది.",
-                    ),
-                    action=_localized_text(
-                        language,
-                        "DO NOT administer this medication. Alert prescribing clinician immediately for a safe non-cross-reactive alternative.",
-                        "यह दवा बिल्कुल न दें। सुरक्षित विकल्प के लिए तुरंत डॉक्टर को सूचित करें।",
-                        "ఈ మందును అస్సలు ఇవ్వకండి. సురక్షితమైన ప్రత్యామ్నాయ మందు కోసం వెంటనే వైద్యుడికి తెలియజేయండి.",
-                    ),
-                    matched_evidence=[f"Allergy: {allergy.substance}"] + drug_labels,
+                    matched_evidence=[f"Allergy: {allergy.substance}", *drug_labels],
                 )
             )
+    return out
 
-    # --- 3. RED-FLAG SYMPTOMS & VITALS (EN + HI + TE) ---
-    combined_text_parts = [
-        raw_text or "",
-        extracted.chief_complaint or "",
-        " ".join(s.description for s in extracted.symptoms),
-        " ".join(f"{v.name} {v.value} {v.unit}" for v in extracted.vitals_and_labs),
-    ]
-    combined = " ".join(combined_text_parts)
-    combined_l = combined.lower()
 
-    # 3a. Acute Coronary Syndrome / Chest Pain + Radiation/Sweating
+def _flag_acute_coronary(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """3a. Acute Coronary Syndrome / Chest Pain + Radiation/Sweating."""
+    language = ctx.language
+    combined_l = ctx.combined_l
+    out: list[ClinicalAlert] = []
     chest_pain_patterns = [
-        r"chest\s*pain", r"chest\s*tightness", r"chest\s*pressure", r"crushing\s*chest",
-        r"सीने\s*में\s*(?:तेज\s*)?दर्द", r"छाती\s*में\s*दर्द", r"seene\s*mein\s*dard", r"chhati\s*mein\s*dard",
-        r"ఛాతీ\s*నొప్పి", r"గుండె\s*నొప్పి", r"chaati\s*noppi", r"gunde\s*noppi",
+        r"chest\s*pain",
+        r"chest\s*tightness",
+        r"chest\s*pressure",
+        r"crushing\s*chest",
+        r"सीने\s*में\s*(?:तेज\s*)?दर्द",
+        r"छाती\s*में\s*दर्द",
+        r"seene\s*mein\s*dard",
+        r"chhati\s*mein\s*dard",
+        r"ఛాతీ\s*నొప్పి",
+        r"గుండె\s*నొప్పి",
+        r"chaati\s*noppi",
+        r"gunde\s*noppi",
     ]
     radiation_sweat_patterns = [
-        r"left\s*arm", r"jaw", r"sweat", r"diaphoresis", r"clammy",
-        r"बाएं\s*हाथ", r"बायें\s*हाथ", r"पसीना", r"baayen\s*haath", r"paseena", r"pasina",
-        r"ఎడమ\s*చేయి", r"చెమట", r"edama\s*cheyi", r"chemata",
+        r"left\s*arm",
+        r"jaw",
+        r"sweat",
+        r"diaphoresis",
+        r"clammy",
+        r"बाएं\s*हाथ",
+        r"बायें\s*हाथ",
+        r"पसीना",
+        r"baayen\s*haath",
+        r"paseena",
+        r"pasina",
+        r"ఎడమ\s*చేయి",
+        r"చెమట",
+        r"edama\s*cheyi",
+        r"chemata",
     ]
     has_chest_pain = any(re.search(p, combined_l) for p in chest_pain_patterns)
     has_rad_sweat = any(re.search(p, combined_l) for p in radiation_sweat_patterns)
@@ -719,103 +679,103 @@ def run_safety_engine(
         ev = ["Chest pain / tightness detected"]
         if has_rad_sweat:
             ev.append("Associated radiation (left arm/jaw) or profuse sweating")
-        red_flags.append(
+        out.append(
             ClinicalAlert(
                 severity="CRITICAL",
                 category="RED_FLAG_SYMPTOM",
-                title=_localized_text(
-                    language,
-                    "RED FLAG: Possible Acute Coronary Syndrome / Heart Attack",
-                    "रेड फ्लैग: संभावित हार्ट अटैक / एक्यूट कोरोनरी सिंड्रोम",
-                    "రెడ్ ఫ్లాగ్: గుండెపోటు / అక్యూట్ కరోనరీ సిండ్రోమ్ అనుమానం",
-                ),
-                message=_localized_text(
-                    language,
-                    "Acute chest pain" + (" with arm/jaw radiation or sweating" if has_rad_sweat else "") + " requires immediate emergency cardiac evaluation (ECG + Troponin within 10 minutes).",
-                    "सीने में तेज दर्द (बाएं हाथ में दर्द/पसीने के साथ) संभावित हार्ट अटैक का संकेत है। तुरंत इमरजेंसी ECG और कार्डियक जांच आवश्यक है।",
-                    "ఛాతీ నొప్పి (ఎడమ చేతికి పాకడం/చెమటలతో) గుండెపోటుకు సంకేతం కావచ్చు. వెంటనే అత్యవసర ECG మరియు గుండె పరీక్ష అవసరం.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Call emergency ambulance (108 / 112) immediately. Keep patient at rest; do NOT drive self.",
-                    "तुरंत एम्बुलेंस (108 / 112) बुलाएं। मरीज को आराम की स्थिति में रखें।",
-                    "వెంటనే అత్యవసర అంబులెన్స్ (108 / 112) కు కాల్ చేయండి. రోగిని విశ్రాంతిగా ఉంచండి.",
+                **_alert_text(
+                    language, "acute_coronary", radiation=" with arm/jaw radiation or sweating" if has_rad_sweat else ""
                 ),
                 matched_evidence=ev,
             )
         )
+    return out
 
-    # 3b. Stroke FAST
+
+def _flag_stroke(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """3b. Stroke FAST."""
+    language = ctx.language
+    combined_l = ctx.combined_l
+    out: list[ClinicalAlert] = []
     stroke_patterns = [
-        r"facial\s*droop", r"face\s*droop", r"slurred\s*speech", r"arm\s*weakness", r"one[\s-]sided\s*weakness", r"hemiparesis", r"\bstroke\b",
-        r"चेहरा\s*टेढ़ा", r"बोलने\s*में\s*दिक्कत", r"लकवा", r"chehra\s*tedha", r"lakwa",
-        r"ముఖం\s*వంకర", r"మాట\s*తడబాటు", r"పక్షవాతం", r"pakshavatam",
+        r"facial\s*droop",
+        r"face\s*droop",
+        r"slurred\s*speech",
+        r"arm\s*weakness",
+        r"one[\s-]sided\s*weakness",
+        r"hemiparesis",
+        r"\bstroke\b",
+        r"चेहरा\s*टेढ़ा",
+        r"बोलने\s*में\s*दिक्कत",
+        r"लकवा",
+        r"chehra\s*tedha",
+        r"lakwa",
+        r"ముఖం\s*వంకర",
+        r"మాట\s*తడబాటు",
+        r"పక్షవాతం",
+        r"pakshavatam",
     ]
     if any(re.search(p, combined_l) for p in stroke_patterns):
-        red_flags.append(
+        out.append(
             ClinicalAlert(
                 severity="CRITICAL",
                 category="RED_FLAG_SYMPTOM",
-                title=_localized_text(
-                    language,
-                    "RED FLAG: Possible Acute Stroke (FAST Positive)",
-                    "रेड फ्लैग: संभावित स्ट्रोक (लकवा)",
-                    "రెడ్ ఫ్లాగ్: అక్యూట్ స్ట్రోక్ (పక్షవాతం) అనుమానం",
-                ),
-                message=_localized_text(
-                    language,
-                    "Sudden neurological deficit (facial droop, slurred speech, or unilateral weakness) requires immediate CT brain and stroke team activation.",
-                    "चेहरा टेढ़ा होना, बोलने में दिक्कत या एक तरफ कमजोरी स्ट्रोक के संकेत हैं। तुरंत इमरजेंसी स्ट्रोक सेंटर जाएं।",
-                    "ముఖం వంకరపోవడం, మాట తడబాటు లేదా ఒక వైపు బలహీనత స్ట్రోక్ లక్షణాలు. వెంటనే అత్యవసర CT స్కాన్ అవసరం.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Note exact 'last known well' time and call 108 / 112 immediately.",
-                    "लक्षण शुरू होने का सही समय नोट करें और तुरंत 108 / 112 पर कॉल करें।",
-                    "లక్షణాలు ప్రారంభమైన సమయాన్ని గుర్తుంచుకుని వెంటనే 108 / 112 కు కాల్ చేయండి.",
-                ),
+                **_alert_text(language, "stroke"),
                 matched_evidence=["FAST neurological red flag detected"],
             )
         )
+    return out
 
-    # 3c. Anaphylaxis / Airway swelling
+
+def _flag_anaphylaxis(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """3c. Anaphylaxis / Airway swelling."""
+    language = ctx.language
+    combined_l = ctx.combined_l
+    out: list[ClinicalAlert] = []
     anaphylaxis_patterns = [
-        r"throat\s*swelling", r"tongue\s*swelling", r"anaphylaxis", r"stridor", r"lips?\s*swelling",
-        r"गले\s*में\s*सूजन", r"गला\s*बंद", r"gale\s*mein\s*sujan",
-        r"గొంతు\s*వాపు", r"నాలుక\s*వాపు", r"gonthu\s*vaapu",
+        r"throat\s*swelling",
+        r"tongue\s*swelling",
+        r"anaphylaxis",
+        r"stridor",
+        r"lips?\s*swelling",
+        r"गले\s*में\s*सूजन",
+        r"गला\s*बंद",
+        r"gale\s*mein\s*sujan",
+        r"గొంతు\s*వాపు",
+        r"నాలుక\s*వాపు",
+        r"gonthu\s*vaapu",
     ]
     if any(re.search(p, combined_l) for p in anaphylaxis_patterns):
-        red_flags.append(
+        out.append(
             ClinicalAlert(
                 severity="CRITICAL",
                 category="RED_FLAG_SYMPTOM",
-                title=_localized_text(
-                    language,
-                    "RED FLAG: Possible Anaphylaxis / Airway Compromise",
-                    "रेड फ्लैग: संभावित एनाफिलेक्सिस / श्वास मार्ग अवरोध",
-                    "రెడ్ ఫ్లాగ్: అనాఫిలాక్సిస్ / శ్వాసనాళం వాపు అనుమానం",
-                ),
-                message=_localized_text(
-                    language,
-                    "Throat or tongue swelling indicates imminent airway compromise requiring emergency intramuscular epinephrine and airway support.",
-                    "गले या जीभ में सूजन जानलेवा एलर्जी (एनाफिलेक्सिस) का संकेत है।",
-                    "గొంతు లేదా నాలుక వాపు ప్రాణాంతక అలెర్జీ (అనాఫిలాక్సిస్) కు సంకేతం.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Call 108 / 112 immediately and prepare for emergency airway/epinephrine intervention.",
-                    "तुरंत 108 / 112 पर कॉल करें और इमरजेंसी अस्पताल जाएं।",
-                    "వెంటనే 108 / 112 కు కాల్ చేసి అత్యవసర చికిత్స పొందండి.",
-                ),
+                **_alert_text(language, "anaphylaxis"),
                 matched_evidence=["Airway/throat swelling symptom detected"],
             )
         )
+    return out
 
-    # 3d. Severe dyspnea / Hypoxia (SpO2 < 92%)
+
+def _flag_hypoxia(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """3d. Severe dyspnea / Hypoxia (SpO2 < 92%)."""
+    language = ctx.language
+    extracted = ctx.extracted
+    raw_text = ctx.raw_text
+    combined_l = ctx.combined_l
+    out: list[ClinicalAlert] = []
     dyspnea_patterns = [
-        r"severe\s*shortness\s*of\s*breath", r"can'?t\s*breathe", r"difficulty\s*breathing", r"gasping", r"breathless",
-        r"सांस\s*लेने\s*में\s*(?:बहुत\s*)?दिक्कत", r"सांस\s*फूल", r"saans\s*lene\s*mein\s*dikkat",
-        r"శ్వాస\s*తీసుకోవడంలో\s*ఇబ్బంది", r"ఊపిరి\s*ఆడటం\s*లేదు", r"oopiri\s*aadatam\s*ledu",
+        r"severe\s*shortness\s*of\s*breath",
+        r"can'?t\s*breathe",
+        r"difficulty\s*breathing",
+        r"gasping",
+        r"breathless",
+        r"सांस\s*लेने\s*में\s*(?:बहुत\s*)?दिक्कत",
+        r"सांस\s*फूल",
+        r"saans\s*lene\s*mein\s*dikkat",
+        r"శ్వాస\s*తీసుకోవడంలో\s*ఇబ్బంది",
+        r"ఊపిరి\s*ఆడటం\s*లేదు",
+        r"oopiri\s*aadatam\s*ledu",
     ]
     spo2_vals = _extract_spo2_values(extracted, raw_text)
     low_spo2 = [(v, ev) for v, ev in spo2_vals if v < 92]
@@ -824,115 +784,100 @@ def run_safety_engine(
         ev = [e for _, e in low_spo2]
         if has_dyspnea:
             ev.append("Severe dyspnea / breathing difficulty reported")
-        red_flags.append(
+        out.append(
             ClinicalAlert(
                 severity="CRITICAL",
                 category="RED_FLAG_VITAL" if low_spo2 else "RED_FLAG_SYMPTOM",
-                title=_localized_text(
-                    language,
-                    "RED FLAG: Respiratory Distress / Hypoxia",
-                    "रेड फ्लैग: गंभीर श्वास संकट / कम ऑक्सीजन (Hypoxia)",
-                    "రెడ్ ఫ్లాగ్: తీవ్ర శ్వాస ఇబ్బంది / తక్కువ ఆక్సిజన్ (Hypoxia)",
-                ),
-                message=_localized_text(
-                    language,
-                    "Low oxygen saturation (SpO2 < 92%) or severe breathing difficulty requires immediate supplemental oxygen and emergency evaluation.",
-                    "कम ऑक्सीजन (SpO2 < 92%) या सांस लेने में गंभीर दिक्कत के लिए तुरंत ऑक्सीजन और इमरजेंसी जांच आवश्यक है।",
-                    "తక్కువ ఆక్సిజన్ (SpO2 < 92%) లేదా తీవ్ర శ్వాస ఇబ్బందికి వెంటనే ఆక్సిజన్ మరియు అత్యవసర చికిత్స అవసరం.",
-                ),
-                action=_localized_text(
-                    language,
-                    "Sit patient upright, call 108 / 112 immediately, and administer oxygen if available.",
-                    "मरीज को सीधा बैठाएं और तुरंत 108 / 112 एम्बुलेंस बुलाएं।",
-                    "రోగిని నిటారుగా కూర్చోబెట్టి, వెంటనే 108 / 112 కు కాల్ చేయండి.",
-                ),
+                **_alert_text(language, "hypoxia"),
                 matched_evidence=ev,
             )
         )
+    return out
 
-    # 3e. Blood Pressure red flags: Hypertensive crisis (>=180/120) or Hypotension (<90/60)
+
+def _flag_blood_pressure(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """3e. Blood Pressure red flags: Hypertensive crisis (>=180/120) or Hypotension (<90/60)."""
+    language = ctx.language
+    extracted = ctx.extracted
+    raw_text = ctx.raw_text
+    out: list[ClinicalAlert] = []
     for sbp, dbp, ev in _extract_bp_values(extracted, raw_text):
         if sbp >= 180 or dbp >= 120:
-            red_flags.append(
+            out.append(
                 ClinicalAlert(
                     severity="CRITICAL",
                     category="RED_FLAG_VITAL",
-                    title=_localized_text(
-                        language,
-                        f"RED FLAG: Hypertensive Crisis ({sbp}/{dbp} mmHg)",
-                        f"रेड फ्लैग: अत्यधिक हाई बीपी / हाइपरटेंसिव क्राइसिस ({sbp}/{dbp} mmHg)",
-                        f"రెడ్ ఫ్లాగ్: అత్యధిక రక్తపోటు / హైపర్‌టెన్సివ్ క్రైసిస్ ({sbp}/{dbp} mmHg)",
-                    ),
-                    message=_localized_text(
-                        language,
-                        f"Blood pressure {sbp}/{dbp} mmHg exceeds the hypertensive crisis threshold (>=180/120 mmHg), risking stroke, myocardial infarction, or end-organ damage.",
-                        f"ब्लड प्रेशर {sbp}/{dbp} mmHg खतरनाक स्तर (>=180/120) से ऊपर है, जिससे स्ट्रोक या हार्ट अटैक का गंभीर खतरा है।",
-                        f"రక్తపోటు {sbp}/{dbp} mmHg ప్రమాదకర స్థాయి (>=180/120) కంటే ఎక్కువగా ఉంది, ఇది స్ట్రోక్ లేదా గుండెపోటుకు దారితీయవచ్చు.",
-                    ),
-                    action=_localized_text(
-                        language,
-                        "Urgent ER evaluation required for controlled IV/monitored BP reduction and end-organ screening.",
-                        "तुरंत इमरजेंसी विभाग में जाकर डॉक्टर की निगरानी में बीपी नियंत्रित कराएं।",
-                        "వైద్య పర్యవేక్షణలో బీపీని నియంత్రించడానికి వెంటనే అత్యవసర విభాగానికి వెళ్ళండి.",
-                    ),
+                    **_alert_text(language, "hypertensive_crisis", sbp=sbp, dbp=dbp),
                     matched_evidence=[ev],
                 )
             )
         elif sbp < 90 or dbp < 60:
-            red_flags.append(
+            out.append(
                 ClinicalAlert(
                     severity="CRITICAL",
                     category="RED_FLAG_VITAL",
-                    title=_localized_text(
-                        language,
-                        f"RED FLAG: Hypotension / Possible Shock ({sbp}/{dbp} mmHg)",
-                        f"रेड फ्लैग: खतरनाक लो बीपी / शॉक ({sbp}/{dbp} mmHg)",
-                        f"రెడ్ ఫ్లాగ్: తీవ్ర తక్కువ రక్తపోటు / షాక్ ({sbp}/{dbp} mmHg)",
-                    ),
-                    message=_localized_text(
-                        language,
-                        f"Blood pressure {sbp}/{dbp} mmHg indicates significant hypotension with risk of organ hypoperfusion.",
-                        f"ब्लड प्रेशर {sbp}/{dbp} mmHg बहुत कम है, जो शॉक का संकेत हो सकता है।",
-                        f"రక్తపోటు {sbp}/{dbp} mmHg చాలా తక్కువగా ఉంది, ఇది షాక్‌కు సంకేతం కావచ్చు.",
-                    ),
-                    action=_localized_text(
-                        language,
-                        "Lay patient flat, elevate legs if tolerated, and seek immediate emergency care (108 / 112).",
-                        "मरीज को सीधा लिटाएं और तुरंत इमरजेंसी सहायता (108 / 112) बुलाएं।",
-                        "రోగిని పడుకోబెట్టి వెంటనే అత్యవసర సహాయం (108 / 112) పొందండి.",
-                    ),
+                    **_alert_text(language, "hypotension", sbp=sbp, dbp=dbp),
                     matched_evidence=[ev],
                 )
             )
+    return out
 
-    # 3f. Severe fever (>= 103°F)
+
+def _flag_high_fever(ctx: _RuleContext) -> list[ClinicalAlert]:
+    """3f. Severe fever (>= 103°F)."""
+    language = ctx.language
+    extracted = ctx.extracted
+    raw_text = ctx.raw_text
+    out: list[ClinicalAlert] = []
     for temp_f, ev in _extract_temp_f(extracted, raw_text):
         if temp_f >= 103.0:
-            red_flags.append(
+            out.append(
                 ClinicalAlert(
                     severity="HIGH",
                     category="RED_FLAG_VITAL",
-                    title=_localized_text(
-                        language,
-                        f"High-Grade Fever ({ev})",
-                        f"तेज बुखार ({ev})",
-                        f"తీవ్రమైన జ్వరం ({ev})",
-                    ),
-                    message=_localized_text(
-                        language,
-                        "High-grade fever (>=103°F / 39.4°C) requires prompt medical evaluation for severe infection or sepsis.",
-                        "तेज बुखार (>=103°F) गंभीर संक्रमण का संकेत हो सकता है। तुरंत डॉक्टर से जांच कराएं।",
-                        "అధిక జ్వరం (>=103°F) తీవ్రమైన ఇన్ఫెక్షన్‌కు సంకేతం కావచ్చు. వెంటనే వైద్య పరీక్ష చేయించుకోండి.",
-                    ),
-                    action=_localized_text(
-                        language,
-                        "Seek prompt clinical assessment and maintain hydration.",
-                        "तुरंत डॉक्टर को दिखाएं और शरीर में पानी की कमी न होने दें।",
-                        "వెంటనే వైద్యుడిని సంప్రదించి తగినంత ద్రవాలు తీసుకోండి.",
-                    ),
+                    **_alert_text(language, "high_fever", temp=ev),
                     matched_evidence=[ev],
                 )
             )
+    return out
+
+
+# Each rule is a pure function of the context, so new rules are one function + one list entry.
+DRUG_INTERACTION_RULES: tuple[Callable[[_RuleContext], list[ClinicalAlert]], ...] = (
+    _rule_bleeding_risk,
+    _rule_nitrate_pde5,
+    _rule_clopidogrel_ppi,
+    _rule_duplicate_paracetamol,
+    _rule_duplicate_nsaid,
+    _rule_triple_whammy,
+    _rule_ssri_tramadol,
+    _rule_metformin_renal,
+)
+RED_FLAG_RULES: tuple[Callable[[_RuleContext], list[ClinicalAlert]], ...] = (
+    _flag_acute_coronary,
+    _flag_stroke,
+    _flag_anaphylaxis,
+    _flag_hypoxia,
+    _flag_blood_pressure,
+    _flag_high_fever,
+)
+
+
+def _apply(rules: tuple[Callable[[_RuleContext], list[ClinicalAlert]], ...], ctx: _RuleContext) -> list[ClinicalAlert]:
+    return [alert for rule in rules for alert in rule(ctx)]
+
+
+def run_safety_engine(
+    extracted: ExtractedMedicalData,
+    raw_text: str = "",
+    language: SupportedLanguage = "en",
+) -> SafetyEngineResult:
+    """Layer 4: Deterministic clinical rule engine for drug interactions, allergy conflicts, and red flags."""
+    ctx = _build_context(extracted, raw_text, language)
+    drug_interactions = _apply(DRUG_INTERACTION_RULES, ctx)
+    allergy_conflicts = _rule_allergy_conflicts(ctx)
+    red_flags = _apply(RED_FLAG_RULES, ctx)
+    normalized_meds = ctx.normalized_meds
 
     # Aggregate severity counts & triage level
     all_alerts = drug_interactions + allergy_conflicts + red_flags

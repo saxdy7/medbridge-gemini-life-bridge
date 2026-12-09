@@ -2,7 +2,7 @@
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Cloud%20Run%20(Deploy%20Ready)-4285F4?logo=googlecloud&logoColor=white)](#deploy-to-google-cloud-run-with-secret-manager)
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%20%2B%20TypeScript%20%2B%20Tailwind-000000?logo=nextdotjs&logoColor=white)](#architecture--tech-stack)
-[![Gemini 2.5 Flash](https://img.shields.io/badge/AI-Gemini%202.5%20Flash-8E75B2?logo=googlegemini&logoColor=white)](#5-layer-verification-architecture)
+[![Gemini Flash](https://img.shields.io/badge/AI-Gemini%20Flash-8E75B2?logo=googlegemini&logoColor=white)](#5-layer-verification-architecture)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20Pydantic%20v2-009688?logo=fastapi&logoColor=white)](#api-endpoints)
 [![Zero-Storage Privacy](https://img.shields.io/badge/Privacy-Zero--Storage%20Stateless-2E7D32)](#security--zero-storage-privacy-architecture)
 
@@ -10,7 +10,7 @@
 
 **MedBridge** turns chaotic, real-world medical inputs — handwritten prescriptions, lab reports, pill-strip photos, voice recordings, and panicked multilingual notes — into **verified, life-saving clinical actions**: an SBAR ER Handoff Summary, Medication & Allergy Checklist, Red-Flag Alerts, and an offline-scannable QR Emergency Health Card.
 
-No action is ever unlocked blindly. Every extracted fact passes through a **5-Layer Verification Pipeline** combining Gemini 2.5 Flash structured outputs, quote grounding, an independent Gemini Auditor pass, a deterministic Indian + global clinical safety engine, and a cryptographically enforced **Human-in-the-Loop Confirm Gate**.
+No action is ever unlocked blindly. Every extracted fact passes through a **5-Layer Verification Pipeline** combining Gemini Flash structured outputs, quote grounding, an independent Gemini Auditor pass, a deterministic Indian + global clinical safety engine, and a cryptographically enforced **Human-in-the-Loop Confirm Gate**.
 
 ---
 
@@ -23,7 +23,7 @@ Built for the **PromptWars × Macbease Hackathon** (*"From Chaos to Action: The 
 | **Messy Multimodal Inputs** | Accepts images (JPEG/PNG/WEBP), PDFs, audio clips (WEBM/WAV/MP3/OGG/MP4), and free-form multilingual text in a single unified `POST /api/analyze` intake. |
 | **Gemini Flash Structured Output** | Uses `google-genai` SDK with `gemini-flash-latest` (configurable via `GEMINI_MODEL`, with automatic fallback) and strict `response_schema` JSON extraction, plus an independent second Gemini Flash Auditor pass. |
 | **Verification Before Action** | Enforces a **5-Layer Verification Pipeline** where downstream ER actions remain server-side `locked: true` until the user reviews, optionally edits, and confirms via an HMAC-SHA256 token. |
-| **Accessibility, Multilingual & Zero-Storage** | **Next.js (App Router, TypeScript, Tailwind CSS)** UI with full **English, Hindi (`हिन्दी`), and Telugu (`తెలుగు`)** localization, WCAG AA contrast, 1-page `@media print`, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
+| **Accessibility, Multilingual & Zero-Storage** | **Next.js (App Router, TypeScript, Tailwind CSS)** UI with full **9-language** localization (English, हिन्दी, తెలుగు, தமிழ், ಕನ್ನಡ, മലയാളം, मराठी, বাংলা, ગુજરાતી), WCAG AA contrast, 1-page `@media print`, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
 | **Cloud Run + Secret Manager** | 2-stage `Dockerfile` (`node:20-alpine` static export → `python:3.12-slim` non-root `appuser` serving both API and Next.js bundle in a single container) + turnkey Cloud Shell (`sh`) and PowerShell (`ps1`) scripts wiring `GEMINI_API_KEY` from GCP Secret Manager. |
 
 ---
@@ -34,7 +34,7 @@ MedBridge deploys as a **single Google Cloud Run container** with zero CORS over
 
 - **Frontend (`frontend/`):** **Next.js (App Router + TypeScript + Tailwind CSS + `lucide-react`)**, statically exported (`output: 'export'`) into `frontend/out/` during Stage 1 of the Docker build (`node:20-alpine`).
 - **Backend (`app/`):** **FastAPI + Pydantic v2 + `google-genai` + `segno`** running on `python:3.12-slim` (Stage 2), serving the Next.js static bundle at `/` (and `/_next`) alongside the stateless `/api/*` verification endpoints.
-- **Clinical AI & Safety:** Dual-pass **Gemini 2.5 Flash** (Structured Extractor + Independent Auditor) paired with a deterministic pure-Python Indian/global pharmacology & multilingual red-flag engine (`app/safety_engine.py`).
+- **Clinical AI & Safety:** Dual-pass **Gemini Flash** (Structured Extractor + Independent Auditor) paired with a deterministic pure-Python Indian/global pharmacology & multilingual red-flag engine (`app/safety_engine.py`).
 - **Security & Ops:** Non-root container (`appuser`), GCP Secret Manager (`gemini-api-key:latest`), HMAC-SHA256 confirm tokens, CSP, per-IP rate limiting, and zero disk/database persistence.
 - **Efficiency:** One shared Gemini client (connection reuse), blocking SDK calls run via `asyncio.to_thread` so the server stays responsive, and a slim runtime image without test tooling.
 
@@ -44,7 +44,7 @@ MedBridge deploys as a **single Google Cloud Run container** with zero CORS over
 
 ```mermaid
 flowchart TD
-    A["Messy Multimodal Input<br/>(Rx Photo / Lab PDF / Voice / Multilingual Text)"] --> B["Gemini 2.5 Flash — Pass 1<br/>Structured Clinical Extractor"]
+    A["Messy Multimodal Input<br/>(Rx Photo / Lab PDF / Voice / Multilingual Text)"] --> B["Gemini Flash — Pass 1<br/>Structured Clinical Extractor"]
     B --> L1["Layer 1: Pydantic v2 Schema<br/>Strict typed fields + required source_quote"]
     L1 --> L2["Layer 2: Quote Grounding Check<br/>Quote must exist in the submitted input"]
     L2 --> L3["Layer 3: Independent Gemini Auditor<br/>Cross-checks raw input vs Pass 1 JSON<br/>Returns trust_score & discrepancies"]
@@ -57,7 +57,7 @@ flowchart TD
 ### Why 5 Layers Matter in Clinical AI
 1. **Layer 1 — Strict Pydantic v2 Validation:** Every extracted medication, allergy, condition, vital/lab, and symptom requires a structured schema including a mandatory `source_quote`.
 2. **Layer 2 — Programmatic Source-Quote Grounding:** Every extracted item must carry a verbatim `source_quote`, and for text input that quote must actually appear in what the user submitted (Unicode-aware, tolerant of punctuation and spacing; 80% word-overlap fallback). Fabricated quotes are flagged as `quote not found in input`. Quotes taken from attached images, PDFs or audio cannot be string-matched, so Layer 3 audits those.
-3. **Layer 3 — Independent Gemini Flash Auditor:** A second, isolated Gemini 2.5 Flash call receives the original input alongside the Pass 1 JSON to detect hallucinations, dosage ambiguities, unsupported facts, and missing critical info (`trust_score`, `discrepancies`, `missing_critical_info`).
+3. **Layer 3 — Independent Gemini Flash Auditor:** A second, isolated Gemini Flash call receives the original input alongside the Pass 1 JSON to detect hallucinations, dosage ambiguities, unsupported facts, and missing critical info (`trust_score`, `discrepancies`, `missing_critical_info`).
 4. **Layer 4 — Deterministic Clinical Safety Engine (`app/safety_engine.py`):** Pure Python, zero-hallucination clinical checks:
    - **Indian & Global Brand-to-Generic Normalizer:** Maps `Ecosprin`/`Disprin` → `aspirin`, `Crocin`/`Dolo` → `paracetamol`, `Augmentin`/`Mox` → `amoxicillin`, `Acitrom`/`Warf` → `warfarin`, `Brufen`/`Combiflam` → `ibuprofen`, `Sorbitrate` → `nitroglycerin`, `Suhagra`/`Viagra` → `sildenafil`, `Septran`/`Bactrim` → `sulfamethoxazole`, `Glycomet` → `metformin`, `Clopilet`, `Pantocid`, `Omez`, `Atorva`, `Telma`, `Voveran`, etc.
    - **Drug-Drug Interactions:** Catches critical pairs including Warfarin + Aspirin/NSAIDs (bleeding), Nitrates + Sildenafil (fatal hypotension), Clopidogrel + Omeprazole (reduced antiplatelet efficacy), duplicate Paracetamol/NSAIDs (overdose), Metformin + elevated creatinine (lactic acidosis risk), ACEi/ARB + NSAID + Diuretic, and SSRI + Tramadol.
@@ -69,7 +69,7 @@ flowchart TD
 
 ## Multilingual Support & Built-in Demo Scenarios
 
-MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, and **Telugu (`te` — తెలుగు)** for both UI labels and clinical outputs, and ships with **3 one-click demo cases** (`GET /api/demo-cases`):
+MedBridge supports **9 languages** for UI labels, clinical alerts, SBAR handoffs, disclaimers and Gemini output: English (`en`), Hindi (`hi` — हिन्दी), Telugu (`te` — తెలుగు), Tamil (`ta` — தமிழ்), Kannada (`kn` — ಕನ್ನಡ), Malayalam (`ml` — മലയാളം), Marathi (`mr` — मराठी), Bengali (`bn` — বাংলা) and Gujarati (`gu` — ગુજરાતી). Input language is auto-detected from the Unicode script (Marathi is told apart from Hindi by marker words). All alert text lives in one table (`app/locales.py`) with an English fallback, and `tests/test_languages.py` checks every language end to end. The app and ships with **3 one-click demo cases** (`GET /api/demo-cases`):
 
 | Demo Case ID | Language | Clinical Chaos Scenario | Key Safety Catches |
 | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, 
 | `hi_chest_pain` | Hindi | Panicked family member reporting chest pain radiating to left arm, heavy sweating, BP `190/115`, `Sorbitrate` + `Suhagra` | **CRITICAL** Nitrate + Sildenafil fatal hypotension; **RED FLAG** Acute Coronary Syndrome & hypertensive crisis |
 | `te_allergy_lab` | Telugu | Mixed Telugu + English prescription & lab report (`Septran`, `Glycomet`, `Dolo 650`, `Crocin`, Creatinine `2.4 mg/dL`, Sulfa allergy) | **CRITICAL** Sulfa → Septran cross-reactivity; **HIGH** Metformin + high creatinine lactic acidosis risk; **HIGH** duplicate Paracetamol |
 
-> When `GEMINI_API_KEY` is configured, demo cases run live through Gemini 2.5 Flash Pass 1 + Pass 2. Without an API key locally, demo cases gracefully fall back to `mode: "demo_fallback"` while still executing deterministic Layers 1, 2, 4, and 5.
+> When `GEMINI_API_KEY` is configured, demo cases run live through Gemini Flash Pass 1 + Pass 2. Without an API key locally, demo cases gracefully fall back to `mode: "demo_fallback"` while still executing deterministic Layers 1, 2, 4, and 5.
 
 ---
 
@@ -91,6 +91,7 @@ MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, 
 - **Strict Upload Guardrails:** Enforces `<= 5 MB` per file, `<= 3` files per request, and strict MIME allowlisting (`JPEG`, `PNG`, `WEBP`, `PDF`, `WEBM`, `WAV`, `MP3`, `OGG`, `MP4`).
 - **Cryptographic Confirm Gate:** HMAC-SHA256 `confirmation_token` bound to `analysis_id` using an ephemeral in-memory secret (or `SESSION_SECRET` env var).
 - **No Hardcoded Secrets:** API keys are injected at runtime via environment variables locally or **Google Cloud Secret Manager** (`gemini-api-key:latest`) on Cloud Run.
+- **Resilient Gemini Calls:** 25 s timeout per request, then automatic fallback `gemini-flash-latest` → `gemini-flash-lite-latest` → `gemini-3.5-flash` (no sleeps, 40 s per-pass budget). If the auditor pass cannot run, Layer 3 reports `trust_score: 0` and demands manual verification — an audit that did not happen never looks trusted.
 - **Non-Root Container:** Docker image runs as unprivileged `appuser` on `python:3.12-slim`.
 
 ---
@@ -128,7 +129,8 @@ cd ..
 
 # 4. Configure environment (optional for demo cases, required for live Gemini)
 cp .env.example .env
-# Set GEMINI_API_KEY in your shell or .env (never commit .env!)
+# Put GEMINI_API_KEY in .env — it is loaded automatically at startup (python-dotenv)
+# and is git-ignored. Real environment variables (Render / Cloud Run secrets) take precedence.
 
 # 5. Run the single-server FastAPI + Next.js app
 uvicorn app.main:app --reload --port 8080
@@ -159,6 +161,15 @@ Both scripts automatically:
 4. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --session-affinity --set-env-vars="GEMINI_MODEL=gemini-flash-latest"`) and verify `/health`.
 
 ---
+
+## Quality Gates & Evidence
+
+| Area | Evidence |
+|---|---|
+| CI | `.github/workflows/ci.yml` — ruff lint + format, pytest with **≥85% branch coverage gate**, `pip-audit`, `tsc --noEmit`, `next build`, `npm audit`, Docker build |
+| Security scanning | `.github/workflows/codeql.yml` (Python + TypeScript, `security-extended`), Dependabot for pip / npm / Actions |
+| Docs | [SECURITY.md](SECURITY.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md) · [TESTING.md](TESTING.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Lint config | `pyproject.toml` (ruff: bandit `S`, complexity ≤ 12, pylint, bugbear), `.editorconfig` |
 
 ## Running Tests (`pytest`)
 

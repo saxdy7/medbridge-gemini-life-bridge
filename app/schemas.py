@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
-SupportedLanguage = Literal["en", "hi", "te"]
+SupportedLanguage = Literal["en", "hi", "te", "ta", "kn", "ml", "mr", "bn", "gu"]
 SeverityLevel = Literal["CRITICAL", "HIGH", "MODERATE", "LOW", "INFO"]
 TriageLevel = Literal["RED_IMMEDIATE", "ORANGE_URGENT", "YELLOW_DELAYED", "GREEN_STANDARD"]
 
@@ -32,7 +33,9 @@ class ConditionItem(BaseModel):
 
 
 class VitalOrLabItem(BaseModel):
-    name: str = Field(..., min_length=1, description="Vital sign or lab test name, e.g. 'BP', 'SpO2', 'Serum Creatinine'.")
+    name: str = Field(
+        ..., min_length=1, description="Vital sign or lab test name, e.g. 'BP', 'SpO2', 'Serum Creatinine'."
+    )
     value: str = Field(..., min_length=1, description="Measured value, e.g. '190/115', '89', '2.4'.")
     unit: str = Field(default="", description="Measurement unit, e.g. 'mmHg', '%', 'mg/dL'.")
     flag: str = Field(default="NORMAL", description="Clinical flag: CRITICAL, HIGH, LOW, NORMAL.")
@@ -54,11 +57,11 @@ class ExtractedMedicalData(BaseModel):
     blood_group: str = Field(default="Unknown", description="Blood group if present, e.g. 'O+', else 'Unknown'.")
     chief_complaint: str = Field(default="", description="Concise primary reason for care.")
     chief_complaint_quote: str = Field(default="", description="Verbatim quote supporting the chief complaint.")
-    medications: List[MedicationItem] = Field(default_factory=list)
-    allergies: List[AllergyItem] = Field(default_factory=list)
-    conditions: List[ConditionItem] = Field(default_factory=list)
-    vitals_and_labs: List[VitalOrLabItem] = Field(default_factory=list)
-    symptoms: List[SymptomItem] = Field(default_factory=list)
+    medications: list[MedicationItem] = Field(default_factory=list)
+    allergies: list[AllergyItem] = Field(default_factory=list)
+    conditions: list[ConditionItem] = Field(default_factory=list)
+    vitals_and_labs: list[VitalOrLabItem] = Field(default_factory=list)
+    symptoms: list[SymptomItem] = Field(default_factory=list)
     emergency_contact: str = Field(default="", description="Emergency contact name/number if present.")
 
 
@@ -68,8 +71,12 @@ class AuditorResult(BaseModel):
     passed: bool = Field(default=True, description="Whether extraction is broadly grounded and reliable.")
     trust_score: int = Field(default=85, ge=0, le=100, description="0-100 grounding & completeness trust score.")
     summary: str = Field(..., description="Concise audit verdict in the requested output language.")
-    discrepancies: List[str] = Field(default_factory=list, description="Any hallucinations, dosage ambiguities, or unsupported facts.")
-    missing_critical_info: List[str] = Field(default_factory=list, description="Critical clinical info missing from the input.")
+    discrepancies: list[str] = Field(
+        default_factory=list, description="Any hallucinations, dosage ambiguities, or unsupported facts."
+    )
+    missing_critical_info: list[str] = Field(
+        default_factory=list, description="Critical clinical info missing from the input."
+    )
 
 
 class QuoteGroundingResult(BaseModel):
@@ -78,16 +85,23 @@ class QuoteGroundingResult(BaseModel):
     passed: bool
     grounded_count: int
     total_facts: int
-    ungrounded_items: List[str] = Field(default_factory=list)
+    ungrounded_items: list[str] = Field(default_factory=list)
 
 
 class ClinicalAlert(BaseModel):
     severity: SeverityLevel
-    category: Literal["DRUG_INTERACTION", "ALLERGY_CONFLICT", "DUPLICATE_THERAPY", "RENAL_CONTRAINDICATION", "RED_FLAG_SYMPTOM", "RED_FLAG_VITAL"]
+    category: Literal[
+        "DRUG_INTERACTION",
+        "ALLERGY_CONFLICT",
+        "DUPLICATE_THERAPY",
+        "RENAL_CONTRAINDICATION",
+        "RED_FLAG_SYMPTOM",
+        "RED_FLAG_VITAL",
+    ]
     title: str
     message: str
     action: str
-    matched_evidence: List[str] = Field(default_factory=list)
+    matched_evidence: list[str] = Field(default_factory=list)
 
 
 class NormalizedMedicationInfo(BaseModel):
@@ -100,10 +114,10 @@ class SafetyEngineResult(BaseModel):
     """Layer 4 deterministic clinical rule engine output."""
 
     triage_level: TriageLevel
-    drug_interactions: List[ClinicalAlert] = Field(default_factory=list)
-    allergy_conflicts: List[ClinicalAlert] = Field(default_factory=list)
-    red_flags: List[ClinicalAlert] = Field(default_factory=list)
-    normalized_medications: List[NormalizedMedicationInfo] = Field(default_factory=list)
+    drug_interactions: list[ClinicalAlert] = Field(default_factory=list)
+    allergy_conflicts: list[ClinicalAlert] = Field(default_factory=list)
+    red_flags: list[ClinicalAlert] = Field(default_factory=list)
+    normalized_medications: list[NormalizedMedicationInfo] = Field(default_factory=list)
     total_alerts: int = 0
     critical_count: int = 0
     high_count: int = 0
@@ -167,8 +181,8 @@ class ConfirmResponse(BaseModel):
     confirmed_at_utc: str
     language: SupportedLanguage
     er_handoff_summary: ERHandoffSummary
-    medication_allergy_checklist: List[ChecklistItem]
-    red_flag_alerts: List[ClinicalAlert]
+    medication_allergy_checklist: list[ChecklistItem]
+    red_flag_alerts: list[ClinicalAlert]
     qr_health_card: QRHealthCard
     safety_recheck: SafetyEngineResult
     stateless_notice: str

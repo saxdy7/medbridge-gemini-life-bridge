@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import io
-from typing import Dict, List
 
 import segno
 
@@ -17,22 +16,22 @@ def build_qr_health_card(
     confirmed_at_utc: str,
 ) -> QRHealthCard:
     """Generate a compact, offline-scannable SVG QR emergency card strictly in memory."""
-    allergies_list: List[str] = [
-        f"{a.substance} ({a.reaction})" if a.reaction else a.substance
-        for a in extracted.allergies
+    allergies_list: list[str] = [
+        f"{a.substance} ({a.reaction})" if a.reaction else a.substance for a in extracted.allergies
     ]
-    meds_list: List[str] = [
-        f"{m.name}" + (f" [{m.generic_name}]" if m.generic_name and m.generic_name.lower() not in m.name.lower() else "")
+    meds_list: list[str] = [
+        f"{m.name}"
+        + (f" [{m.generic_name}]" if m.generic_name and m.generic_name.lower() not in m.name.lower() else "")
         + (f" {m.dose}" if m.dose else "")
         for m in extracted.medications
     ]
     all_alerts = safety.allergy_conflicts + safety.drug_interactions + safety.red_flags
-    critical_alerts: List[str] = [
+    critical_alerts: list[str] = [
         f"[{a.severity}] {a.title}" for a in all_alerts if a.severity in ("CRITICAL", "HIGH")
     ][:5]
 
-    conditions_list: List[str] = [c.name for c in extracted.conditions]
-    vitals_list: List[str] = [
+    conditions_list: list[str] = [c.name for c in extracted.conditions]
+    vitals_list: list[str] = [
         f"{v.name}: {v.value}{(' ' + v.unit) if v.unit else ''}" for v in extracted.vitals_and_labs
     ]
 
@@ -63,7 +62,7 @@ def build_qr_health_card(
     b64_svg = base64.b64encode(svg_bytes).decode("ascii")
     data_uri = f"data:image/svg+xml;base64,{b64_svg}"
 
-    card_fields: Dict[str, object] = {
+    card_fields: dict[str, object] = {
         "patient_name": extracted.patient_name or "Unknown",
         "age_sex": extracted.age_sex or "Unknown",
         "blood_group": extracted.blood_group or "Unknown",

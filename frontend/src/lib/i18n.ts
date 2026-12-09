@@ -1,4 +1,22 @@
+import { EXTRA_TRANSLATIONS } from "./i18n-extra";
 import type { SupportedLanguage } from "./types";
+
+/** Every supported language, in switcher order: code, native name, English name. */
+export const LANGUAGE_OPTIONS: { code: SupportedLanguage; native: string; english: string }[] = [
+  { code: "en", native: "English", english: "English" },
+  { code: "hi", native: "हिन्दी", english: "Hindi" },
+  { code: "te", native: "తెలుగు", english: "Telugu" },
+  { code: "ta", native: "தமிழ்", english: "Tamil" },
+  { code: "kn", native: "ಕನ್ನಡ", english: "Kannada" },
+  { code: "ml", native: "മലയാളം", english: "Malayalam" },
+  { code: "mr", native: "मराठी", english: "Marathi" },
+  { code: "bn", native: "বাংলা", english: "Bengali" },
+  { code: "gu", native: "ગુજરાતી", english: "Gujarati" },
+];
+
+export function languageLabel(code: string): string {
+  return LANGUAGE_OPTIONS.find((o) => o.code === code)?.native ?? code;
+}
 
 export const TRANSLATIONS = {
   en: {
@@ -15,7 +33,7 @@ export const TRANSLATIONS = {
     step1Short: "1. Intake",
     step1Title: "Messy Input Intake",
     step1Desc:
-      "Combine handwritten prescriptions, lab reports, voice notes, or panicked messages in English, Hindi, or Telugu.",
+      "Combine handwritten prescriptions, lab reports, voice notes, or panicked messages in English or 8 Indian languages.",
     step2Short: "2. 5-Layer Verify",
     step2Title: "5-Layer Verification Gate",
     step2Desc:
@@ -45,7 +63,7 @@ export const TRANSLATIONS = {
     voiceStart: "Start Recording",
     voiceStop: "Stop Recording",
     voiceClear: "Clear Audio",
-    voiceReady: "Record spoken symptoms or medication list (English, Hindi, or Telugu).",
+    voiceReady: "Record spoken symptoms or medication list in your language.",
     voiceRecording: "Recording in progress…",
     voiceRecorded: "Voice note attached ({duration}).",
     voiceDenied:
@@ -113,6 +131,7 @@ export const TRANSLATIONS = {
     symptomsTitle: "Reported Symptoms",
     noneExtracted: "None extracted",
     removeItem: "Remove",
+    analysisLangNotice: "These alerts were generated in {lang}. Re-run the analysis to regenerate them in the current language; the confirmed ER handoff will use the current language.",
 
     gateBannerTitle: "Outputs Locked Until Verified",
     gateBannerDesc:
@@ -165,6 +184,8 @@ export const TRANSLATIONS = {
       "Clinical Decision Support Only: MedBridge organizes information and checks known safety rules. It does not replace a licensed physician or emergency medical services.",
     statelessNotice:
       "Zero-storage guarantee: processed strictly in RAM and never saved to disk or any database.",
+    callEmergencyBtn: "Call 112 now",
+    callAmbulanceLabel: "Call 108 ambulance",
     memoryWipedToast: "All session data wiped from browser memory.",
   },
 
@@ -277,6 +298,7 @@ export const TRANSLATIONS = {
     symptomsTitle: "लक्षण",
     noneExtracted: "कोई जानकारी नहीं मिली",
     removeItem: "हटाएं",
+    analysisLangNotice: "ये अलर्ट {lang} में बनाए गए थे। इन्हें मौजूदा भाषा में देखने के लिए विश्लेषण दोबारा चलाएं; पुष्टि के बाद ER हैंडऑफ़ मौजूदा भाषा में बनेगा।",
 
     gateBannerTitle: "सत्यापन तक आउटपुट लॉक हैं",
     gateBannerDesc:
@@ -328,6 +350,8 @@ export const TRANSLATIONS = {
       "केवल क्लिनिकल सहायता हेतु: MedBridge जानकारी व्यवस्थित करता है और सुरक्षा नियम जांचता है। यह लाइसेंस प्राप्त डॉक्टर या आपातकालीन सेवा का विकल्प नहीं है।",
     statelessNotice:
       "जीरो-स्टोरेज गारंटी: डेटा केवल RAM में प्रोसेस किया गया और कभी डिस्क या डेटाबेस में सेव नहीं किया गया।",
+    callEmergencyBtn: "अभी 112 पर कॉल करें",
+    callAmbulanceLabel: "108 एम्बुलेंस को कॉल करें",
     memoryWipedToast: "ब्राउज़र मेमोरी से सारा डेटा सुरक्षित रूप से मिटा दिया गया।",
   },
 
@@ -440,6 +464,7 @@ export const TRANSLATIONS = {
     symptomsTitle: "లక్షణాలు",
     noneExtracted: "ఏమీ గుర్తించబడలేదు",
     removeItem: "తొలగించు",
+    analysisLangNotice: "ఈ హెచ్చరికలు {lang}లో రూపొందించబడ్డాయి. ప్రస్తుత భాషలో చూడటానికి విశ్లేషణను మళ్లీ అమలు చేయండి; నిర్ధారించిన ER హ్యాండ్‌ఆఫ్ ప్రస్తుత భాషలో ఉంటుంది.",
 
     gateBannerTitle: "ధృవీకరించే వరకు అవుట్‌పుట్‌లు లాక్ చేయబడ్డాయి",
     gateBannerDesc:
@@ -491,6 +516,8 @@ export const TRANSLATIONS = {
       "క్లినికల్ సహాయం మాత్రమే: MedBridge సమాచారాన్ని క్రమబద్ధీకరించి భద్రతా నియమాలను తనిఖీ చేస్తుంది. ఇది లైసెన్స్ పొందిన వైద్యుడు లేదా అత్యవసర సేవలకు ప్రత్యామ్నాయం కాదు.",
     statelessNotice:
       "జీరో-స్టోరేజ్ హామీ: డేటా కేవలం RAM లోనే ప్రాసెస్ చేయబడింది, డిస్క్ లేదా డేటాబేస్‌లో ఎప్పుడూ సేవ్ చేయబడదు.",
+    callEmergencyBtn: "ఇప్పుడే 112 కు కాల్ చేయండి",
+    callAmbulanceLabel: "108 అంబులెన్స్‌కు కాల్ చేయండి",
     memoryWipedToast: "బ్రౌజర్ మెమరీ నుండి మొత్తం డేటా సురక్షితంగా తొలగించబడింది.",
   },
 } as const;
@@ -502,7 +529,10 @@ export function translate(
   key: TranslationKey,
   params?: Record<string, string | number>,
 ): string {
-  const dict = TRANSLATIONS[lang] ?? TRANSLATIONS.en;
+  const dict: Partial<Record<TranslationKey, string>> =
+    lang in TRANSLATIONS
+      ? TRANSLATIONS[lang as keyof typeof TRANSLATIONS]
+      : (EXTRA_TRANSLATIONS[lang as keyof typeof EXTRA_TRANSLATIONS] ?? {});
   let value: string = dict[key] ?? TRANSLATIONS.en[key] ?? key;
   if (params) {
     for (const [k, v] of Object.entries(params)) {

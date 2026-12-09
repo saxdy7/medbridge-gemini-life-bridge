@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Lock, Moon, ShieldCheck, Sun } from "lucide-react";
-import { translate } from "@/lib/i18n";
+import { LANGUAGE_OPTIONS, translate } from "@/lib/i18n";
 import type { HealthResponse, SupportedLanguage } from "@/lib/types";
 
 interface TopNavProps {
@@ -18,11 +18,6 @@ interface TopNavProps {
   onStepChange: (step: 1 | 2 | 3) => void;
 }
 
-const LANGUAGES: { code: SupportedLanguage; label: string }[] = [
-  { code: "en", label: "English" },
-  { code: "hi", label: "हिन्दी" },
-  { code: "te", label: "తెలుగు" },
-];
 
 export function TopNav({
   lang,
@@ -104,30 +99,51 @@ export function TopNav({
               <span>{healthLabel}</span>
             </span>
 
-            <div
-              className="surface-muted inline-flex items-center gap-0.5 rounded-full p-0.5"
-              role="group"
-              aria-label="Language switcher"
-            >
-              {LANGUAGES.map((item) => {
-                const active = lang === item.code;
-                return (
-                  <button
-                    key={item.code}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onLangChange(item.code)}
-                    className={`min-h-[30px] whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold transition-all active:scale-95 ${
-                      active
-                        ? "bg-neutral-900 text-white shadow-sm dark:bg-white dark:text-neutral-950"
-                        : "text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+            <label className="surface-muted relative inline-flex min-h-[32px] items-center rounded-full pl-2.5 pr-1 text-xs font-semibold">
+              <span className="sr-only">Language / भाषा</span>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="pointer-events-none shrink-0 text-neutral-500 dark:text-neutral-400"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="M2 12h20" />
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+              <select
+                value={lang}
+                onChange={(e) => onLangChange(e.target.value as SupportedLanguage)}
+                className="cursor-pointer appearance-none rounded-full bg-transparent py-1 pl-1.5 pr-6 text-xs font-semibold text-neutral-900 outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 dark:text-white dark:focus-visible:ring-white"
+              >
+                {LANGUAGE_OPTIONS.map((item) => (
+                  <option key={item.code} value={item.code} lang={item.code} className="text-neutral-900">
+                    {item.native}
+                    {item.code !== "en" ? ` · ${item.english}` : ""}
+                  </option>
+                ))}
+              </select>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="pointer-events-none absolute right-2.5 text-neutral-500 dark:text-neutral-400"
+                aria-hidden="true"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </label>
 
             <button
               type="button"

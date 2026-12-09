@@ -11,10 +11,11 @@ import secrets
 import time
 import uuid
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Annotated
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -27,10 +28,12 @@ from app.gemini_pipeline import (
     is_gemini_configured,
     run_gemini_extraction_and_audit,
 )
+from app.locales import DISCLAIMERS, LANGUAGES, SBAR_TEMPLATES, STATELESS_NOTICES
 from app.qr_card import build_qr_health_card
 from app.safety_engine import run_safety_engine, verify_quote_grounding
 from app.schemas import (
     AnalyzeResponse,
+    AuditorResult,
     ChecklistItem,
     ClinicalAlert,
     ConfirmRequest,
@@ -41,6 +44,10 @@ from app.schemas import (
     SupportedLanguage,
     VerificationReport,
 )
+
+# Local development: read GEMINI_API_KEY etc. from a git-ignored .env file.
+# Real environment variables (Cloud Run / Render secrets) always take precedence.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("medbridge")
@@ -95,7 +102,7 @@ class SlidingWindowRateLimiter:
     def __init__(self, max_requests: int, window_seconds: float) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
-        self._hits: Dict[str, Deque[float]] = {}
+        self._hits: dict[str, deque[float]] = {}
 
     def allow(self, key: str) -> bool:
         now = time.monotonic()
@@ -125,27 +132,6 @@ def _client_ip(request: Request) -> str:
 # Ephemeral in-memory HMAC secret (or SESSION_SECRET env var) — zero database, zero disk storage
 _SESSION_SECRET: bytes = (os.getenv("SESSION_SECRET") or secrets.token_hex(32)).encode("utf-8")
 
-DISCLAIMERS = {
-    "en": (
-        "CLINICAL DECISION SUPPORT ONLY — MedBridge is NOT a medical diagnosis or treatment tool. "
-        "Verify every extracted fact against source quotes before acting. In an emergency, call 108 / 112 immediately."
-    ),
-    "hi": (
-        "केवल क्लिनिकल सहायता के लिए — MedBridge कोई चिकित्सा निदान नहीं है। "
-        "कार्रवाई से पहले हर जानकारी को मूल उद्धरण से सत्यापित करें। आपातकाल में तुरंत 108 / 112 पर कॉल करें।"
-    ),
-    "te": (
-        "క్లినికల్ సహాయం కోసం మాత్రమే — MedBridge వైద్య నిర్ధారణ కాదు. "
-        "చర్య తీసుకునే ముందు ప్రతి అంశాన్ని మూల కోట్‌లతో ధృవీకరించండి. అత్యవసర పరిస్థితిలో వెంటనే 108 / 112 కు కాల్ చేయండి."
-    ),
-}
-
-STATELESS_NOTICES = {
-    "en": "Zero-Storage Privacy Verified: All patient data was processed strictly in RAM and never written to disk or any database.",
-    "hi": "जीरो-स्टोरेज गोपनीयता सत्यापित: मरीज का पूरा डेटा केवल RAM में प्रोसेस किया गया और कहीं भी सेव नहीं किया गया।",
-    "te": "జీరో-స్టోరేజ్ గోప్యత ధృవీకరించబడింది: రోగి డేటా పూర్తిగా RAM లో మాత్రమే ప్రాసెస్ చేయబడింది, ఎక్కడా సేవ్ చేయబడలేదు.",
-}
-
 app = FastAPI(
     title="MedBridge — 5-Layer Verified Clinical Bridge",
     description="Stateless multimodal healthcare triage & medication safety verification powered by Gemini Flash.",
@@ -165,6 +151,7 @@ app.add_middleware(
 
 if FRONTEND_NEXT_DIR.exists():
     app.mount("/_next", StaticFiles(directory=str(FRONTEND_NEXT_DIR)), name="next_static")
+
 
 @app.middleware("http")
 async def add_security_and_privacy_headers(request: Request, call_next):
@@ -190,13 +177,11 @@ async def add_security_and_privacy_headers(request: Request, call_next):
     return response
 
 
-def _normalize_language(lang: Optional[str]) -> SupportedLanguage:
-    if lang in ("en", "hi", "te"):
-        return lang
-    return "en"
+def _normalize_language(lang: str | None) -> SupportedLanguage:
+    return lang if lang in LANGUAGES else "en"  # type: ignore[return-value]
 
 
-def _normalize_mime(content_type: Optional[str]) -> str:
+def _normalize_mime(content_type: str | None) -> str:
     if not content_type:
         return ""
     return content_type.split(";")[0].strip().lower()
@@ -211,7 +196,7 @@ def _verify_confirmation_token(analysis_id: str, token: str) -> bool:
     return hmac.compare_digest(expected, (token or "").strip())
 
 
-async def _read_and_validate_upload(upload: UploadFile, label: str) -> Optional[Tuple[bytes, str, str]]:
+async def _read_and_validate_upload(upload: UploadFile, label: str) -> tuple[bytes, str, str] | None:
     """Read an uploaded file strictly into memory while validating MIME type and <= 5MB limit."""
     if not upload or not upload.filename:
         return None
@@ -237,85 +222,49 @@ def _build_er_handoff_summary(
     safety: SafetyEngineResult,
     language: SupportedLanguage,
 ) -> ERHandoffSummary:
-    """Build structured SBAR ER Handoff Summary localized for en / hi / te."""
-    meds_str = ", ".join(
-        f"{m.name}" + (f" ({m.generic_name})" if m.generic_name and m.generic_name.lower() not in m.name.lower() else "")
-        + (f" {m.dose}" if m.dose else "")
-        + (f" {m.frequency}" if m.frequency else "")
-        for m in extracted.medications
-    ) or "None reported"
-    allergies_str = ", ".join(
-        f"{a.substance} ({a.reaction})" if a.reaction else a.substance
-        for a in extracted.allergies
-    ) or "No known drug allergies reported"
+    """Build the structured SBAR ER handoff summary in the requested language."""
+    meds_str = (
+        ", ".join(
+            f"{m.name}"
+            + (f" ({m.generic_name})" if m.generic_name and m.generic_name.lower() not in m.name.lower() else "")
+            + (f" {m.dose}" if m.dose else "")
+            + (f" {m.frequency}" if m.frequency else "")
+            for m in extracted.medications
+        )
+        or "None reported"
+    )
+    allergies_str = (
+        ", ".join(f"{a.substance} ({a.reaction})" if a.reaction else a.substance for a in extracted.allergies)
+        or "No known drug allergies reported"
+    )
     conditions_str = ", ".join(c.name for c in extracted.conditions) or "None reported"
-    vitals_str = ", ".join(
-        f"{v.name}: {v.value}{(' ' + v.unit) if v.unit else ''}" for v in extracted.vitals_and_labs
-    ) or "No vitals/labs recorded"
+    vitals_str = (
+        ", ".join(f"{v.name}: {v.value}{(' ' + v.unit) if v.unit else ''}" for v in extracted.vitals_and_labs)
+        or "No vitals/labs recorded"
+    )
     symptoms_str = ", ".join(s.description for s in extracted.symptoms) or extracted.chief_complaint or "Not specified"
 
     all_alerts = safety.allergy_conflicts + safety.drug_interactions + safety.red_flags
-    alert_titles = "; ".join(f"[{a.severity}] {a.title}" for a in all_alerts) or "No critical automated alerts triggered"
+    alert_titles = (
+        "; ".join(f"[{a.severity}] {a.title}" for a in all_alerts) or "No critical automated alerts triggered"
+    )
     top_actions = "; ".join(dict.fromkeys(a.action for a in all_alerts[:3]))
 
-    if language == "hi":
-        situation = (
-            f"मरीज: {extracted.patient_name} ({extracted.age_sex}, ब्लड ग्रुप: {extracted.blood_group}) | "
-            f"ट्राइएज: {safety.triage_level} | मुख्य समस्या: {extracted.chief_complaint or symptoms_str}।"
-        )
-        background = (
-            f"पूर्व बीमारियाँ: {conditions_str}। "
-            f"एलर्जी: {allergies_str}। "
-            f"दवाइयाँ: {meds_str}। "
-            f"वाइटल्स/लैब: {vitals_str}।"
-        )
-        assessment = (
-            f"सत्यापित क्लिनिकल अलर्ट ({safety.total_alerts} कुल, {safety.critical_count} गंभीर): {alert_titles}।"
-        )
-        recommendation = (
-            top_actions
-            if top_actions
-            else "आपातकालीन चिकित्सक द्वारा पूर्ण जांच और दवाइयों की समीक्षा कराएं। आपातकाल में 108/112 पर कॉल करें।"
-        )
-    elif language == "te":
-        situation = (
-            f"రోగి: {extracted.patient_name} ({extracted.age_sex}, బ్లడ్ గ్రూప్: {extracted.blood_group}) | "
-            f"ట్రయేజ్: {safety.triage_level} | ప్రధాన సమస్య: {extracted.chief_complaint or symptoms_str}."
-        )
-        background = (
-            f"వ్యాధుల చరిత్ర: {conditions_str}. "
-            f"అలెర్జీలు: {allergies_str}. "
-            f"మందులు: {meds_str}. "
-            f"వైటల్స్/ల్యాబ్స్: {vitals_str}."
-        )
-        assessment = (
-            f"ధృవీకరించబడిన క్లినికల్ హెచ్చరికలు ({safety.total_alerts} మొత్తం, {safety.critical_count} తీవ్రమైనవి): {alert_titles}."
-        )
-        recommendation = (
-            top_actions
-            if top_actions
-            else "అత్యవసర వైద్యుడిచే పూర్తి పరీక్ష మరియు మందుల సమీక్ష చేయించండి. అత్యవసరమైతే 108/112 కు కాల్ చేయండి."
-        )
-    else:
-        situation = (
-            f"Patient: {extracted.patient_name} ({extracted.age_sex}, Blood Group: {extracted.blood_group}) | "
-            f"Triage: {safety.triage_level} | Chief Complaint: {extracted.chief_complaint or symptoms_str}."
-        )
-        background = (
-            f"Conditions: {conditions_str}. "
-            f"Allergies: {allergies_str}. "
-            f"Active Medications: {meds_str}. "
-            f"Vitals/Labs: {vitals_str}."
-        )
-        assessment = (
-            f"Verified Clinical Alerts ({safety.total_alerts} total, {safety.critical_count} CRITICAL, "
-            f"{safety.high_count} HIGH): {alert_titles}."
-        )
-        recommendation = (
-            top_actions
-            if top_actions
-            else "Proceed with standard clinical evaluation and medication reconciliation."
-        )
+    situation_t, background_t, assessment_t, default_reco = SBAR_TEMPLATES.get(language, SBAR_TEMPLATES["en"])
+    situation = situation_t.format(
+        name=extracted.patient_name,
+        age_sex=extracted.age_sex,
+        blood=extracted.blood_group,
+        triage=safety.triage_level,
+        complaint=extracted.chief_complaint or symptoms_str,
+    )
+    background = background_t.format(
+        conditions=conditions_str, allergies=allergies_str, meds=meds_str, vitals=vitals_str
+    )
+    assessment = assessment_t.format(
+        total=safety.total_alerts, critical=safety.critical_count, high=safety.high_count, alerts=alert_titles
+    )
+    recommendation = top_actions or default_reco
 
     plain_text = (
         f"MEDBRIDGE ER HANDOFF (SBAR) — TRIAGE: {safety.triage_level}\n"
@@ -338,8 +287,8 @@ def _build_er_handoff_summary(
 def _build_checklist(
     extracted: ExtractedMedicalData,
     safety: SafetyEngineResult,
-) -> List[ChecklistItem]:
-    items: List[ChecklistItem] = []
+) -> list[ChecklistItem]:
+    items: list[ChecklistItem] = []
     idx = 1
 
     # Critical alerts first
@@ -374,7 +323,9 @@ def _build_checklist(
 
     # Medications
     for med in extracted.medications:
-        generic_tag = f" ({med.generic_name})" if med.generic_name and med.generic_name.lower() not in med.name.lower() else ""
+        generic_tag = (
+            f" ({med.generic_name})" if med.generic_name and med.generic_name.lower() not in med.name.lower() else ""
+        )
         dose_freq = " · ".join(p for p in [med.dose, med.frequency] if p) or "Verify dose & timing"
         items.append(
             ChecklistItem(
@@ -415,7 +366,7 @@ async def serve_index():
     if next_index.exists():
         return FileResponse(str(next_index))
     return HTMLResponse(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>MedBridge API</title></head>"
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MedBridge API</title></head>'
         "<body><main><h1>MedBridge API is running</h1>"
         "<p>Frontend not built yet. Run <code>npm run build</code> in <code>frontend/</code>.</p>"
         "</main></body></html>"
@@ -442,7 +393,7 @@ async def health_check():
         "model": get_gemini_model(),
         "gemini_configured": is_gemini_configured(),
         "stateless": True,
-        "languages": ["en", "hi", "te"],
+        "languages": list(LANGUAGES),
     }
 
 
@@ -451,13 +402,73 @@ async def get_demo_cases():
     return {"cases": list_demo_cases_public()}
 
 
+async def _collect_attachments(
+    files: list[UploadFile] | None, audio: UploadFile | None
+) -> list[tuple[bytes, str, str]]:
+    """Validate & read uploads strictly into memory (never to disk)."""
+    attachments: list[tuple[bytes, str, str]] = []
+    uploads = [f for f in (files or []) if f and f.filename]
+    if len(uploads) > MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"Maximum {MAX_FILES} files allowed per analysis.")
+    labelled = [(u, f"file #{i}") for i, u in enumerate(uploads, start=1)]
+    if audio and audio.filename:
+        labelled.append((audio, "audio recording"))
+    for upload, label in labelled:
+        parsed = await _read_and_validate_upload(upload, label)
+        if parsed:
+            attachments.append(parsed)
+    return attachments
+
+
+def _demo_result(demo_case: dict, lang: SupportedLanguage) -> tuple[ExtractedMedicalData, AuditorResult]:
+    extracted = demo_case["fallback_extracted"].model_copy(deep=True)
+    return extracted, get_fallback_auditor_result(demo_case["id"], lang)
+
+
+async def _extract_and_audit(
+    raw_text: str,
+    attachments: list[tuple[bytes, str, str]],
+    lang: SupportedLanguage,
+    demo_case: dict | None,
+) -> tuple[ExtractedMedicalData, AuditorResult, str]:
+    """Run Gemini Pass 1 + Pass 2, falling back to the offline demo result for built-in demo cases."""
+    if not is_gemini_configured():
+        if demo_case:
+            return (*_demo_result(demo_case, lang), "demo_fallback")
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "GEMINI_API_KEY is not configured on the server. "
+                "Configure GEMINI_API_KEY to analyze custom text, images, PDFs, or audio — "
+                "or select one of the 3 built-in demo cases."
+            ),
+        )
+    try:
+        # Blocking SDK calls run in a worker thread so the event loop keeps serving other requests
+        extracted, auditor = await asyncio.to_thread(
+            run_gemini_extraction_and_audit, text=raw_text, attachments=attachments, language=lang
+        )
+    except Exception as exc:
+        # Log the error type only: messages could echo patient content
+        logger.error("Gemini pipeline failed: %s", type(exc).__name__)
+        if not demo_case:
+            raise HTTPException(
+                status_code=502,
+                detail="AI analysis is temporarily unavailable. Please try again, or use a demo case.",
+            ) from exc
+        extracted, auditor = _demo_result(demo_case, lang)
+        auditor.discrepancies.append(f"Live Gemini fallback triggered: {type(exc).__name__}")
+        return extracted, auditor, "demo_fallback"
+    return extracted, auditor, "gemini_live"
+
+
 @app.post("/api/analyze", response_model=AnalyzeResponse)
 async def analyze_clinical_input(
-    text: Optional[str] = Form(default=""),
-    language: Optional[str] = Form(default="en"),
-    demo_case_id: Optional[str] = Form(default=None),
-    files: Optional[List[UploadFile]] = File(default=None),
-    audio: Optional[UploadFile] = File(default=None),
+    text: Annotated[str | None, Form()] = "",
+    language: Annotated[str | None, Form()] = "en",
+    demo_case_id: Annotated[str | None, Form()] = None,
+    files: Annotated[list[UploadFile] | None, File()] = None,
+    audio: Annotated[UploadFile | None, File()] = None,
 ):
     lang = _normalize_language(language)
     raw_text = (text or "").strip()
@@ -469,24 +480,7 @@ async def analyze_clinical_input(
     if demo_case and not raw_text:
         raw_text = demo_case["input_text"]
 
-    # Validate & read files strictly into memory
-    attachments: List[Tuple[bytes, str, str]] = []
-    if files:
-        non_empty_uploads = [f for f in files if f and f.filename]
-        if len(non_empty_uploads) > MAX_FILES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Maximum {MAX_FILES} files allowed per analysis.",
-            )
-        for idx, upload in enumerate(non_empty_uploads, start=1):
-            parsed = await _read_and_validate_upload(upload, f"file #{idx}")
-            if parsed:
-                attachments.append(parsed)
-
-    if audio and audio.filename:
-        parsed_audio = await _read_and_validate_upload(audio, "audio recording")
-        if parsed_audio:
-            attachments.append(parsed_audio)
+    attachments = await _collect_attachments(files, audio)
 
     if not raw_text and not attachments:
         raise HTTPException(
@@ -496,43 +490,7 @@ async def analyze_clinical_input(
 
     detected_lang = demo_case["language"] if demo_case and not (text or "").strip() else detect_input_language(raw_text)
 
-    # Execute Gemini Live Pass 1 + Pass 2 if configured, else graceful demo fallback
-    if is_gemini_configured():
-        try:
-            # Blocking SDK calls run in a worker thread so the event loop keeps serving other requests
-            extracted, auditor = await asyncio.to_thread(
-                run_gemini_extraction_and_audit,
-                text=raw_text,
-                attachments=attachments,
-                language=lang,
-            )
-            mode = "gemini_live"
-        except Exception as exc:
-            # Log the error type only: messages could echo patient content
-            logger.error("Gemini pipeline failed: %s", type(exc).__name__)
-            if demo_case:
-                extracted = demo_case["fallback_extracted"].model_copy(deep=True)
-                auditor = get_fallback_auditor_result(demo_case["id"], lang)
-                auditor.discrepancies.append(f"Live Gemini fallback triggered: {type(exc).__name__}")
-                mode = "demo_fallback"
-            else:
-                raise HTTPException(
-                    status_code=502,
-                    detail="AI analysis is temporarily unavailable. Please try again, or use a demo case.",
-                ) from exc
-    elif demo_case:
-        extracted = demo_case["fallback_extracted"].model_copy(deep=True)
-        auditor = get_fallback_auditor_result(demo_case["id"], lang)
-        mode = "demo_fallback"
-    else:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "GEMINI_API_KEY is not configured on the server. "
-                "Configure GEMINI_API_KEY to analyze custom text, images, PDFs, or audio — "
-                "or select one of the 3 built-in demo cases."
-            ),
-        )
+    extracted, auditor, mode = await _extract_and_audit(raw_text, attachments, lang, demo_case)
 
     # Layer 1: Strict Pydantic validation (guaranteed by ExtractedMedicalData)
     extracted = ExtractedMedicalData.model_validate(extracted.model_dump())
@@ -588,11 +546,11 @@ async def confirm_and_unlock_actions(payload: ConfirmRequest):
     # Re-run deterministic Layer 4 clinical safety engine on user-confirmed/edited extracted facts
     safety_recheck = run_safety_engine(payload.extracted, raw_text="", language=lang)
 
-    confirmed_at_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    confirmed_at_utc = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     # Sort combined alerts by severity
     severity_rank = {"CRITICAL": 0, "HIGH": 1, "MODERATE": 2, "LOW": 3, "INFO": 4}
-    combined_alerts: List[ClinicalAlert] = sorted(
+    combined_alerts: list[ClinicalAlert] = sorted(
         safety_recheck.allergy_conflicts + safety_recheck.drug_interactions + safety_recheck.red_flags,
         key=lambda a: severity_rank.get(a.severity, 9),
     )
