@@ -1,3 +1,15 @@
+# Stage 1: Build Next.js static export (frontend/out)
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /frontend
+
+COPY frontend/package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: Minimal Python FastAPI runtime serving API + Next.js static export
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -15,6 +27,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY --chown=appuser:appgroup app/ ./app/
 COPY --chown=appuser:appgroup static/ ./static/
+COPY --chown=appuser:appgroup --from=frontend-builder /frontend/out ./frontend/out
 
 USER appuser
 

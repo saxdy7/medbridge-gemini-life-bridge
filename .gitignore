@@ -10,8 +10,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -37,6 +37,11 @@ env/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+
+# Next.js frontend build artifacts & dependencies
+frontend/node_modules/
+frontend/.next/
+frontend/out/
 
 # IDE & OS
 .vscode/

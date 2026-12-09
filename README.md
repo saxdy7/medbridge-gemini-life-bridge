@@ -1,6 +1,7 @@
 # MedBridge — From Chaos to Action: The Gemini Life Bridge
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Cloud%20Run%20(Deploy%20Ready)-4285F4?logo=googlecloud&logoColor=white)](#deploy-to-google-cloud-run-with-secret-manager)
+[![Next.js](https://img.shields.io/badge/Frontend-Next.js%20%2B%20TypeScript%20%2B%20Tailwind-000000?logo=nextdotjs&logoColor=white)](#architecture--tech-stack)
 [![Gemini 2.5 Flash](https://img.shields.io/badge/AI-Gemini%202.5%20Flash-8E75B2?logo=googlegemini&logoColor=white)](#5-layer-verification-architecture)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20Pydantic%20v2-009688?logo=fastapi&logoColor=white)](#api-endpoints)
 [![Zero-Storage Privacy](https://img.shields.io/badge/Privacy-Zero--Storage%20Stateless-2E7D32)](#security--zero-storage-privacy-architecture)
@@ -22,8 +23,19 @@ Built for the **PromptWars × Macbease Hackathon** (*"From Chaos to Action: The 
 | **Messy Multimodal Inputs** | Accepts images (JPEG/PNG/WEBP), PDFs, audio clips (WEBM/WAV/MP3/OGG/MP4), and free-form multilingual text in a single unified `POST /api/analyze` intake. |
 | **Gemini Flash Structured Output** | Uses `google-genai` SDK with `gemini-2.5-flash` and strict `response_schema` JSON extraction, plus an independent second Gemini Flash Auditor pass. |
 | **Verification Before Action** | Enforces a **5-Layer Verification Pipeline** where downstream ER actions remain server-side `locked: true` until the user reviews, optionally edits, and confirms via an HMAC-SHA256 token. |
-| **Accessibility, Multilingual & Zero-Storage** | Full **English, Hindi (`हिन्दी`), and Telugu (`తెలుగు`)** UI + clinical output localization, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
-| **Cloud Run + Secret Manager** | Production `Dockerfile` (non-root `appuser`, `python:3.12-slim`) and turnkey Cloud Shell (`sh`) + PowerShell (`ps1`) scripts wiring `GEMINI_API_KEY` from GCP Secret Manager. |
+| **Accessibility, Multilingual & Zero-Storage** | **Next.js (App Router, TypeScript, Tailwind CSS)** UI with full **English, Hindi (`हिन्दी`), and Telugu (`తెలుగు`)** localization, WCAG AA contrast, 1-page `@media print`, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
+| **Cloud Run + Secret Manager** | 2-stage `Dockerfile` (`node:20-alpine` static export → `python:3.12-slim` non-root `appuser` serving both API and Next.js bundle in a single container) + turnkey Cloud Shell (`sh`) and PowerShell (`ps1`) scripts wiring `GEMINI_API_KEY` from GCP Secret Manager. |
+
+---
+
+## Architecture & Tech Stack
+
+MedBridge deploys as a **single Google Cloud Run container** with zero CORS overhead and zero extra infrastructure:
+
+- **Frontend (`frontend/`):** **Next.js (App Router + TypeScript + Tailwind CSS + `lucide-react`)**, statically exported (`output: 'export'`) into `frontend/out/` during Stage 1 of the Docker build (`node:20-alpine`).
+- **Backend (`app/`):** **FastAPI + Pydantic v2 + `google-genai` + `segno`** running on `python:3.12-slim` (Stage 2), serving the Next.js static bundle at `/` (and `/_next`) alongside the stateless `/api/*` verification endpoints.
+- **Clinical AI & Safety:** Dual-pass **Gemini 2.5 Flash** (Structured Extractor + Independent Auditor) paired with a deterministic pure-Python Indian/global pharmacology & multilingual red-flag engine (`app/safety_engine.py`).
+- **Security & Ops:** Non-root container (`appuser`), GCP Secret Manager (`gemini-api-key:latest`), HMAC-SHA256 confirm tokens, and zero disk/database persistence.
 
 ---
 
@@ -83,7 +95,7 @@ MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, 
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/` | Serves the MedBridge multilingual single-page clinical web app (`static/index.html`). |
+| `GET` | `/` | Serves the MedBridge Next.js static export (`frontend/out/index.html`, with fallback to `static/index.html`). |
 | `GET` | `/health` | Health check returning `{status, service, model, gemini_configured, stateless, languages}`. |
 | `GET` | `/api/demo-cases` | Returns the 3 built-in multilingual demo scenarios (`en_polypharmacy`, `hi_chest_pain`, `te_allergy_lab`). |
 | `POST` | `/api/analyze` | `multipart/form-data` (`text`, `language`, `demo_case_id`, `files`, `audio`). Runs Layers 1–4 and returns `locked: true`, `confirmation_token`, `extracted`, and `verification`. |
@@ -94,25 +106,32 @@ MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, 
 ## Quick Start (Local)
 
 ```bash
-# 1. Create and activate a virtual environment
+# 1. Create and activate a Python virtual environment
 python -m venv .venv
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 # macOS / Linux:
 # source .venv/bin/activate
 
-# 2. Install dependencies
+# 2. Install backend dependencies
 pip install -r requirements.txt
 
-# 3. Configure environment (optional for demo cases, required for live Gemini)
+# 3. Build the Next.js static frontend (served directly by FastAPI)
+cd frontend
+npm install
+npm run build
+cd ..
+
+# 4. Configure environment (optional for demo cases, required for live Gemini)
 cp .env.example .env
 # Set GEMINI_API_KEY in your shell or .env (never commit .env!)
 
-# 4. Run the server
+# 5. Run the single-server FastAPI + Next.js app
 uvicorn app.main:app --reload --port 8080
 ```
 
-Open **http://localhost:8080** in your browser.
+Open **http://localhost:8080** in your browser.  
+*(For hot-reload frontend development, run `uvicorn app.main:app --reload --port 8000` in one terminal and `cd frontend && npm run dev` on `http://localhost:3000` in another — CORS for `localhost:3000` is pre-configured.)*
 
 ---
 

@@ -29,6 +29,20 @@ class TestSecurityHeaders:
         assert res.headers.get("x-content-type-options") == "nosniff"
         assert res.headers.get("x-frame-options") == "DENY"
 
+    def test_cors_allows_local_nextjs_dev_origin(self):
+        res = client.get("/health", headers={"Origin": "http://localhost:3000"})
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"
+
+    def test_root_serves_nextjs_export_and_static_chunks(self):
+        res = client.get("/")
+        assert res.status_code == 200
+        assert "/_next/" in res.text
+        match = re.search(r'/_next/static/[^"\']+\.(?:css|js)', res.text)
+        assert match is not None, "Expected a /_next/static asset link in Next.js index.html"
+        asset_res = client.get(match.group(0))
+        assert asset_res.status_code == 200
+
 
 class TestUploadGuards:
     def test_rejects_oversized_file_over_5mb(self):
@@ -68,7 +82,7 @@ class TestZeroDiskStorage:
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
         def _snapshot_files() -> set[Path]:
-            excluded = {".venv", "__pycache__", ".pytest_cache", ".git"}
+            excluded = {".venv", "__pycache__", ".pytest_cache", ".git", "node_modules", ".next", "out"}
             return {
                 p
                 for p in REPO_ROOT.rglob("*")
@@ -109,6 +123,10 @@ class TestRepositoryHygieneAndSecrets:
             "static/styles.css",
             "static/app.js",
             "static/i18n.js",
+            "frontend/package.json",
+            "frontend/next.config.mjs",
+            "frontend/src/app/page.tsx",
+            "frontend/out/index.html",
             "Dockerfile",
             "README.md",
             ".gitignore",
@@ -121,7 +139,15 @@ class TestRepositoryHygieneAndSecrets:
 
     def test_gitignore_excludes_sensitive_and_cache_paths(self):
         content = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
-        for entry in (".venv", "__pycache__", ".pytest_cache", ".env"):
+        for entry in (
+            ".venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".env",
+            "frontend/node_modules/",
+            "frontend/.next/",
+            "frontend/out/",
+        ):
             assert entry in content, f".gitignore missing entry: {entry}"
 
     def test_no_hardcoded_api_keys_in_repo(self):
@@ -130,8 +156,8 @@ class TestRepositoryHygieneAndSecrets:
             re.compile(r"sk-[0-9A-Za-z]{20,}"),
             re.compile(r"GEMINI_API_KEY\s*=\s*['\"]?[A-Za-z0-9_\-]{25,}['\"]?"),
         ]
-        excluded_dirs = {".venv", "__pycache__", ".pytest_cache", ".git"}
-        text_extensions = {".py", ".html", ".css", ".js", ".md", ".sh", ".ps1", ".txt", ".example"}
+        excluded_dirs = {".venv", "__pycache__", ".pytest_cache", ".git", "node_modules", ".next", "out"}
+        text_extensions = {".py", ".html", ".css", ".js", ".mjs", ".ts", ".tsx", ".json", ".md", ".sh", ".ps1", ".txt", ".example"}
 
         for path in REPO_ROOT.rglob("*"):
             if not path.is_file():

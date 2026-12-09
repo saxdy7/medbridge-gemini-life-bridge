@@ -157,6 +157,8 @@
       printCardBtn: "Print Card",
 
       disclaimerDefault: "Clinical Decision Support Only: MedBridge organizes information and checks known safety rules. It does not replace a licensed physician or emergency medical services.",
+      statelessNotice: "Zero-storage guarantee: processed strictly in RAM and never saved to disk or any database.",
+      themeToggleLabel: "Toggle light or dark theme",
       memoryWipedToast: "All session data wiped from browser memory."
     },
 
@@ -311,6 +313,8 @@
       printCardBtn: "कार्ड प्रिंट करें",
 
       disclaimerDefault: "केवल क्लिनिकल सहायता हेतु: MedBridge जानकारी व्यवस्थित करता है और सुरक्षा नियम जांचता है। यह लाइसेंस प्राप्त डॉक्टर या आपातकालीन सेवा का विकल्प नहीं है।",
+      statelessNotice: "जीरो-स्टोरेज गारंटी: डेटा केवल RAM में प्रोसेस किया गया और कभी डिस्क या डेटाबेस में सेव नहीं किया गया।",
+      themeToggleLabel: "लाइट या डार्क थीम बदलें",
       memoryWipedToast: "ब्राउज़र मेमोरी से सारा डेटा सुरक्षित रूप से मिटा दिया गया।"
     },
 
@@ -465,6 +469,8 @@
       printCardBtn: "కార్డ్ ప్రింట్ చేయి",
 
       disclaimerDefault: "క్లినికల్ సహాయం మాత్రమే: MedBridge సమాచారాన్ని క్రమబద్ధీకరించి భద్రతా నియమాలను తనిఖీ చేస్తుంది. ఇది లైసెన్స్ పొందిన వైద్యుడు లేదా అత్యవసర సేవలకు ప్రత్యామ్నాయం కాదు.",
+      statelessNotice: "జీరో-స్టోరేజ్ హామీ: డేటా కేవలం RAM లోనే ప్రాసెస్ చేయబడింది, డిస్క్ లేదా డేటాబేస్‌లో ఎప్పుడూ సేవ్ చేయబడదు.",
+      themeToggleLabel: "లైట్ లేదా డార్క్ థీమ్ మార్చండి",
       memoryWipedToast: "బ్రౌజర్ మెమరీ నుండి మొత్తం డేటా సురక్షితంగా తొలగించబడింది."
     }
   };

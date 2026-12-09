@@ -1028,7 +1028,10 @@
     const tsEl = $("confirmed-timestamp");
     if (tsEl) tsEl.textContent = data.confirmed_at_utc || "";
     const noticeEl = $("stateless-notice-text");
-    if (noticeEl) noticeEl.textContent = data.stateless_notice ? "· " + data.stateless_notice : "";
+    if (noticeEl) {
+      const localizedNotice = t("statelessNotice");
+      noticeEl.textContent = "· " + (localizedNotice || data.stateless_notice || "");
+    }
 
     renderRedFlagsOutput();
     renderSbarOutput();
@@ -1273,6 +1276,19 @@
         }
       });
     });
+
+    // Cognify Light/Dark Theme Toggle (in-memory only, zero storage)
+    const themeToggleBtn = $("theme-toggle-btn");
+    if (themeToggleBtn) {
+      themeToggleBtn.addEventListener("click", function () {
+        const isDark = document.documentElement.classList.toggle("dark");
+        themeToggleBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+        const moonIcon = $("icon-moon");
+        const sunIcon = $("icon-sun");
+        if (moonIcon) moonIcon.classList.toggle("hidden", isDark);
+        if (sunIcon) sunIcon.classList.toggle("hidden", !isDark);
+      });
+    }
 
     // Alert banner close
     const alertClose = $("alert-banner-close");

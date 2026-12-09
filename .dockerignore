@@ -15,3 +15,6 @@ PITCH_AND_LINKEDIN.md
 .vscode
 .idea
 *.log
+frontend/node_modules
+frontend/.next
+frontend/out

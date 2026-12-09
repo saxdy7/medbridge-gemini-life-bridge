@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -39,6 +40,8 @@ from app.schemas import (
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+FRONTEND_OUT_DIR = BASE_DIR / "frontend" / "out"
+FRONTEND_NEXT_DIR = FRONTEND_OUT_DIR / "_next"
 
 MAX_FILES = 3
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file
@@ -88,6 +91,20 @@ app = FastAPI(
     description="Stateless multimodal healthcare triage & medication safety verification powered by Gemini Flash.",
     version="1.0.0",
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+if FRONTEND_NEXT_DIR.exists():
+    app.mount("/_next", StaticFiles(directory=str(FRONTEND_NEXT_DIR)), name="next_static")
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -327,6 +344,9 @@ def _build_checklist(
 
 @app.get("/")
 async def serve_index():
+    next_index = FRONTEND_OUT_DIR / "index.html"
+    if next_index.exists():
+        return FileResponse(str(next_index))
     index_path = STATIC_DIR / "index.html"
     if index_path.exists():
         return FileResponse(str(index_path))
@@ -334,9 +354,21 @@ async def serve_index():
         {
             "service": "medbridge",
             "status": "ok",
-            "message": "MedBridge API is running. Static frontend not found at static/index.html.",
+            "message": "MedBridge API is running. Frontend build not found at frontend/out/index.html or static/index.html.",
         }
     )
+
+
+@app.get("/_next/{asset_path:path}")
+async def serve_next_asset_fallback(asset_path: str):
+    """Serve Next.js static export assets even if frontend/out was built after app import."""
+    if not FRONTEND_NEXT_DIR.exists():
+        raise HTTPException(status_code=404, detail="Not found")
+    base = FRONTEND_NEXT_DIR.resolve()
+    target = (base / asset_path).resolve()
+    if not target.is_relative_to(base) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(str(target))
 
 
 @app.get("/health")
