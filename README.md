@@ -1,6 +1,6 @@
 # MedBridge — From Chaos to Action: The Gemini Life Bridge
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Cloud%20Run%20(Deploy%20Ready)-4285F4?logo=googlecloud&logoColor=white)](#deploy-to-google-cloud-run-with-secret-manager)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-medbridge--kyst.onrender.com-46E3B7?logo=render&logoColor=white)](https://medbridge-kyst.onrender.com)
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%20%2B%20TypeScript%20%2B%20Tailwind-000000?logo=nextdotjs&logoColor=white)](#architecture--tech-stack)
 [![Gemini Flash](https://img.shields.io/badge/AI-Gemini%20Flash-8E75B2?logo=googlegemini&logoColor=white)](#5-layer-verification-architecture)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20Pydantic%20v2-009688?logo=fastapi&logoColor=white)](#api-endpoints)
@@ -8,8 +8,6 @@
 [![Storage](https://img.shields.io/badge/Storage-Google%20Cloud%20Firestore%20%2B%20TTL-FFA000)](#storage-opt-in-expiring-handoff-links-google-cloud-firestore)
 
 **Live demo:** https://medbridge-kyst.onrender.com (free instance: the first request after idle can take ~50 s to wake). Health: https://medbridge-kyst.onrender.com/health
-
-> **Live Cloud Run URL:** `https://medbridge-<project-hash>-el.a.run.app` *(update after running `./deploy/deploy_cloud_run.sh`)*
 
 **MedBridge** turns chaotic, real-world medical inputs — handwritten prescriptions, lab reports, pill-strip photos, voice recordings, and panicked multilingual notes — into **verified, life-saving clinical actions**: an SBAR ER Handoff Summary, Medication & Allergy Checklist, Red-Flag Alerts, and an offline-scannable QR Emergency Health Card.
 
