@@ -363,6 +363,8 @@ export function Step3Outputs({
           <div className="grid grid-cols-1 items-start gap-5 p-5 sm:grid-cols-[185px_1fr]">
             <div className="mx-auto w-full max-w-[190px] rounded-xl border border-black/10 bg-white p-2.5 text-center">
               {qr?.qr_svg_data_uri && (
+                // Inline SVG data URI generated server-side; next/image would add nothing for it.
+                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={qr.qr_svg_data_uri}
                   alt="QR Emergency Health Card Code"

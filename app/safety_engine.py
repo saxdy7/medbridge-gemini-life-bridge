@@ -190,7 +190,7 @@ def _normalize_for_matching(text: str) -> str:
 
 
 def quote_appears_in_source(quote: str, source_text: str) -> bool:
-    """True when the quote occurs in the source, allowing minor punctuation/spacing differences.
+    """Return whether the quote occurs in the source, allowing minor punctuation/spacing differences.
 
     Exact normalized substring match first; otherwise at least 80% of the quote's words
     must appear in the source (tolerates small transcription differences by Gemini).

@@ -213,7 +213,7 @@ def test_invalid_case_ids_are_rejected_without_lookup():
 
 
 def test_save_returns_503_when_backend_fails(monkeypatch):
-    from app import main
+    from app.routes import cases as cases_routes
 
     class BrokenStore:
         backend = "memory"
@@ -221,5 +221,5 @@ def test_save_returns_503_when_backend_fails(monkeypatch):
         async def save(self, *_args, **_kwargs):
             raise RuntimeError("down")
 
-    monkeypatch.setattr(main, "case_store", BrokenStore())
+    monkeypatch.setattr(cases_routes, "case_store", BrokenStore())
     assert client.post("/api/cases", json=_confirm_payload(monkeypatch)).status_code == 503

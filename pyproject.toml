@@ -12,7 +12,12 @@ extend-exclude = ["frontend", ".venv"]
 
 [tool.ruff.lint]
 # pycodestyle, pyflakes, bugbear, isort, pyupgrade, simplify, bandit (security), complexity, naming, pylint subset
-select = ["E", "W", "F", "B", "I", "UP", "SIM", "S", "C90", "N", "PL", "RUF"]
+select = [
+  "E", "W", "F", "B", "I", "UP", "SIM", "S", "C90", "N", "PL", "RUF",
+  "D",    # docstrings on every public module, class and function (Google style)
+  "ANN",  # complete type annotations (also enforced by mypy --strict)
+  "C4", "PIE", "RET", "PTH", "ERA", "T20",  # idioms, no dead code, no print()
+]
 ignore = [
   "E501",     # line length is enforced by `ruff format`; long clinical/localised string literals stay unbroken
   "PLR2004",  # clinical thresholds (creatinine 1.5, SpO2 94 ...) are intentionally inline and named in comments
@@ -20,7 +25,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106", "PLR0913", "PLC0415", "N802"]
+"tests/*" = ["S101", "S105", "S106", "PLR0913", "PLC0415", "N802", "D", "ANN"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
@@ -29,6 +37,17 @@ max-complexity = 12
 max-args = 6
 max-branches = 14
 max-statements = 60
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["app"]
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["segno.*", "google.cloud.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

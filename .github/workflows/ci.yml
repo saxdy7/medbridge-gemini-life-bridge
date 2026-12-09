@@ -28,6 +28,8 @@ jobs:
         run: ruff check app tests
       - name: Ruff format check
         run: ruff format --check app tests
+      - name: Mypy strict type-check
+        run: mypy
       - name: Tests with branch coverage (gate 85%)
         run: pytest --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=85
       - name: Dependency vulnerability audit
@@ -49,6 +51,8 @@ jobs:
       - run: npm ci
       - name: TypeScript strict type-check
         run: npx tsc --noEmit
+      - name: ESLint (Next.js core-web-vitals, TypeScript, jsx-a11y)
+        run: npm run lint
       - name: Static export build
         run: npm run build
       - name: npm audit (production deps)

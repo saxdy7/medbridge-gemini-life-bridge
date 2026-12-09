@@ -99,8 +99,6 @@ export function AlertCard({
   );
 }
 
-const LANGUAGE_LABELS: Record<string, string> = { en: "English", hi: "हिन्दी", te: "తెలుగు" };
-
 export function Step2Verify({
   lang,
   analysis,

@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 SupportedLanguage = Literal["en", "hi", "te", "ta", "kn", "ml", "mr", "bn", "gu"]
 SeverityLevel = Literal["CRITICAL", "HIGH", "MODERATE", "LOW", "INFO"]
+AnalysisMode = Literal["gemini_live", "demo_fallback"]
+StorageBackend = Literal["firestore", "memory"]
 TriageLevel = Literal["RED_IMMEDIATE", "ORANGE_URGENT", "YELLOW_DELAYED", "GREEN_STANDARD"]
 
 
 class MedicationItem(BaseModel):
+    """A medication as written, its generic name, dose, frequency and verbatim source quote."""
+
     name: str = Field(..., min_length=1, description="Medication name as written or spoken (brand or generic).")
     generic_name: str = Field(default="", description="Normalized generic drug name if known.")
     dose: str = Field(default="", description="Dosage strength, e.g. '75 mg' or '650 mg'.")
@@ -20,6 +24,8 @@ class MedicationItem(BaseModel):
 
 
 class AllergyItem(BaseModel):
+    """A drug or substance allergy with the reaction and severity reported."""
+
     substance: str = Field(..., min_length=1, description="Allergen substance or drug class.")
     reaction: str = Field(default="", description="Reported allergic reaction, e.g. 'rash', 'throat swelling'.")
     severity: str = Field(default="HIGH", description="Severity: CRITICAL, HIGH, MODERATE, or UNKNOWN.")
@@ -27,12 +33,16 @@ class AllergyItem(BaseModel):
 
 
 class ConditionItem(BaseModel):
+    """A known medical condition or diagnosis."""
+
     name: str = Field(..., min_length=1, description="Medical condition or diagnosis.")
     status: str = Field(default="active", description="Status such as active, chronic, history, suspected.")
     source_quote: str = Field(..., description="Exact verbatim quote from the input supporting this condition.")
 
 
 class VitalOrLabItem(BaseModel):
+    """A vital sign or lab value with unit and abnormality flag."""
+
     name: str = Field(
         ..., min_length=1, description="Vital sign or lab test name, e.g. 'BP', 'SpO2', 'Serum Creatinine'."
     )
@@ -43,6 +53,8 @@ class VitalOrLabItem(BaseModel):
 
 
 class SymptomItem(BaseModel):
+    """A presenting symptom with onset and severity."""
+
     description: str = Field(..., min_length=1, description="Patient symptom description.")
     onset: str = Field(default="", description="When the symptom started or duration.")
     severity: str = Field(default="MODERATE", description="Severity: CRITICAL, HIGH, MODERATE, LOW.")
@@ -89,6 +101,8 @@ class QuoteGroundingResult(BaseModel):
 
 
 class ClinicalAlert(BaseModel):
+    """One deterministic safety finding: allergy conflict, drug interaction or red flag."""
+
     severity: SeverityLevel
     category: Literal[
         "DRUG_INTERACTION",
@@ -105,6 +119,8 @@ class ClinicalAlert(BaseModel):
 
 
 class NormalizedMedicationInfo(BaseModel):
+    """A medication mapped from its brand name to a generic drug class."""
+
     original_name: str
     generic_name: str
     drug_class: str = ""
@@ -124,6 +140,8 @@ class SafetyEngineResult(BaseModel):
 
 
 class VerificationReport(BaseModel):
+    """Results of all five verification layers for one analysis."""
+
     layer1_schema_valid: bool = True
     layer2_quote_grounding: QuoteGroundingResult
     layer3_gemini_auditor: AuditorResult
@@ -132,10 +150,12 @@ class VerificationReport(BaseModel):
 
 
 class AnalyzeResponse(BaseModel):
+    """Locked analysis returned by POST /api/analyze, with the Layer-5 confirmation token."""
+
     analysis_id: str
     language: SupportedLanguage
     detected_input_language: str
-    mode: Literal["gemini_live", "demo_fallback"]
+    mode: AnalysisMode
     locked: bool = True
     confirmation_token: str
     extracted: ExtractedMedicalData
@@ -144,6 +164,8 @@ class AnalyzeResponse(BaseModel):
 
 
 class ConfirmRequest(BaseModel):
+    """Human-confirmed (and possibly edited) facts submitted to unlock the outputs."""
+
     analysis_id: str = Field(..., min_length=1)
     confirmation_token: str = Field(..., min_length=1)
     user_confirmed: bool
@@ -152,6 +174,8 @@ class ConfirmRequest(BaseModel):
 
 
 class ERHandoffSummary(BaseModel):
+    """SBAR (Situation, Background, Assessment, Recommendation) handoff for the ER team."""
+
     triage_level: TriageLevel
     situation: str
     background: str
@@ -161,6 +185,8 @@ class ERHandoffSummary(BaseModel):
 
 
 class ChecklistItem(BaseModel):
+    """One bedside checklist line, ordered alerts first."""
+
     id: str
     category: Literal["ALLERGY", "MEDICATION", "ALERT", "VITAL_LAB"]
     priority: SeverityLevel
@@ -171,12 +197,16 @@ class ChecklistItem(BaseModel):
 
 
 class QRHealthCard(BaseModel):
+    """Offline QR health card: SVG data URI plus the compact text it encodes."""
+
     qr_svg_data_uri: str
     compact_payload_text: str
-    card_fields: dict
+    card_fields: dict[str, Any]
 
 
 class ConfirmResponse(BaseModel):
+    """Unlocked ER handoff suite returned after human confirmation."""
+
     confirmed: bool = True
     confirmed_at_utc: str
     language: SupportedLanguage
@@ -195,12 +225,14 @@ class SavedCaseResponse(BaseModel):
     delete_token: str
     saved_at_utc: str
     expires_at_utc: str
-    storage_backend: Literal["firestore", "memory"]
+    storage_backend: StorageBackend
 
 
 class StoredCaseResponse(BaseModel):
+    """A saved handoff opened from its link."""
+
     case_id: str
     saved_at_utc: str
     expires_at_utc: str
-    storage_backend: Literal["firestore", "memory"]
+    storage_backend: StorageBackend
     result: ConfirmResponse

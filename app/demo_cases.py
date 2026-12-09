@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 
 from app.locales import DEMO_AUDIT_SUMMARIES
 from app.schemas import (
@@ -16,7 +16,20 @@ from app.schemas import (
     VitalOrLabItem,
 )
 
-DEMO_CASES: dict[str, dict[str, Any]] = {
+
+class DemoCase(TypedDict):
+    """A built-in scenario: public metadata, the raw input and its offline (no-API-key) extraction."""
+
+    id: str
+    language: SupportedLanguage
+    title: str
+    subtitle: str
+    input_type: str
+    input_text: str
+    fallback_extracted: ExtractedMedicalData
+
+
+DEMO_CASES: dict[str, DemoCase] = {
     "en_polypharmacy": {
         "id": "en_polypharmacy",
         "language": "en",
@@ -342,7 +355,8 @@ def list_demo_cases_public() -> list[dict[str, str]]:
     ]
 
 
-def get_demo_case(demo_case_id: str) -> dict[str, Any] | None:
+def get_demo_case(demo_case_id: str) -> DemoCase | None:
+    """Look up a built-in demo case by id."""
     return DEMO_CASES.get(demo_case_id)
 
 

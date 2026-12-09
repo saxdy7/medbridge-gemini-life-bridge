@@ -25,9 +25,12 @@ import re
 import secrets
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
+
+from app.schemas import StorageBackend
 
 logger = logging.getLogger("medbridge.case_store")
 
@@ -36,9 +39,13 @@ DEFAULT_TTL_SECONDS = 24 * 60 * 60
 MAX_TTL_SECONDS = 7 * 24 * 60 * 60
 FIRESTORE_COLLECTION = "handoff_cases"
 
+Clock = Callable[[], float]
+
 
 @dataclass(frozen=True)
 class StoredCase:
+    """A saved, server-built verified handoff and its lifetime (Unix seconds)."""
+
     case_id: str
     saved_at: float
     expires_at: float
@@ -47,6 +54,8 @@ class StoredCase:
 
 @dataclass(frozen=True)
 class SavedCaseReceipt:
+    """Returned once at save time; ``delete_token`` is never stored in clear."""
+
     case_id: str
     delete_token: str
     saved_at: float
@@ -59,33 +68,45 @@ def new_case_id() -> str:
 
 
 def is_valid_case_id(case_id: str) -> bool:
+    """Check the id format before any lookup (22 URL-safe characters)."""
     return bool(CASE_ID_PATTERN.fullmatch(case_id or ""))
 
 
 def hash_token(token: str) -> str:
+    """SHA-256 hex digest of a delete token."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def token_matches(token: str, token_hash: str) -> bool:
+    """Compare a presented delete token with its stored hash in constant time."""
     return hmac.compare_digest(hash_token(token or ""), token_hash or "")
 
 
 class CaseStore(Protocol):
-    backend: str
+    """Interface shared by every storage backend."""
 
-    async def save(self, result: dict[str, Any], ttl_seconds: int) -> SavedCaseReceipt: ...
+    backend: StorageBackend
 
-    async def get(self, case_id: str) -> StoredCase | None: ...
+    async def save(self, result: dict[str, Any], ttl_seconds: int) -> SavedCaseReceipt:
+        """Store ``result`` for ``ttl_seconds`` and return its id and one-time delete token."""
+        ...
 
-    async def delete(self, case_id: str, delete_token: str) -> bool: ...
+    async def get(self, case_id: str) -> StoredCase | None:
+        """Return the case if it exists and has not expired."""
+        ...
+
+    async def delete(self, case_id: str, delete_token: str) -> bool:
+        """Delete the case when ``delete_token`` matches; return whether it was deleted."""
+        ...
 
 
 class InMemoryCaseStore:
     """Bounded LRU-style store with expiry. Data lives only in this process's memory."""
 
-    backend = "memory"
+    backend: StorageBackend = "memory"
 
-    def __init__(self, max_items: int = 500, clock=time.time) -> None:
+    def __init__(self, max_items: int = 500, clock: Clock = time.time) -> None:
+        """Keep at most ``max_items`` cases; ``clock`` is injectable for tests."""
         self._items: OrderedDict[str, tuple[StoredCase, str]] = OrderedDict()
         self._max_items = max_items
         self._clock = clock
@@ -97,6 +118,7 @@ class InMemoryCaseStore:
             del self._items[key]
 
     async def save(self, result: dict[str, Any], ttl_seconds: int) -> SavedCaseReceipt:
+        """Store ``result`` for ``ttl_seconds`` and return its id and one-time delete token."""
         async with self._lock:
             self._purge_expired()
             now = self._clock()
@@ -108,12 +130,14 @@ class InMemoryCaseStore:
             return SavedCaseReceipt(case_id, delete_token, case.saved_at, case.expires_at)
 
     async def get(self, case_id: str) -> StoredCase | None:
+        """Return the case if it exists and has not expired."""
         async with self._lock:
             self._purge_expired()
             entry = self._items.get(case_id)
             return entry[0] if entry else None
 
     async def delete(self, case_id: str, delete_token: str) -> bool:
+        """Delete the case when ``delete_token`` matches; return whether it was deleted."""
         async with self._lock:
             entry = self._items.get(case_id)
             if not entry or not token_matches(delete_token, entry[1]):
@@ -125,13 +149,15 @@ class InMemoryCaseStore:
 class FirestoreCaseStore:
     """Google Cloud Firestore backend (Native mode). Pass an AsyncClient-compatible object."""
 
-    backend = "firestore"
+    backend: StorageBackend = "firestore"
 
-    def __init__(self, client: Any, collection: str = FIRESTORE_COLLECTION, clock=time.time) -> None:
+    def __init__(self, client: Any, collection: str = FIRESTORE_COLLECTION, clock: Clock = time.time) -> None:  # noqa: ANN401 - AsyncClient or a test double
+        """Wrap ``client.collection(collection)``; ``clock`` is injectable for tests."""
         self._collection = client.collection(collection)
         self._clock = clock
 
     async def save(self, result: dict[str, Any], ttl_seconds: int) -> SavedCaseReceipt:
+        """Store ``result`` for ``ttl_seconds`` and return its id and one-time delete token."""
         now = self._clock()
         case_id, delete_token = new_case_id(), secrets.token_urlsafe(24)
         await self._collection.document(case_id).set(
@@ -155,6 +181,7 @@ class FirestoreCaseStore:
         return data
 
     async def get(self, case_id: str) -> StoredCase | None:
+        """Return the case if it exists and has not expired."""
         data = await self._read(case_id)
         if data is None:
             return None
@@ -166,6 +193,7 @@ class FirestoreCaseStore:
         )
 
     async def delete(self, case_id: str, delete_token: str) -> bool:
+        """Delete the case when ``delete_token`` matches; return whether it was deleted."""
         data = await self._read(case_id)
         if data is None or not token_matches(delete_token, data.get("delete_token_sha256", "")):
             return False
@@ -174,6 +202,7 @@ class FirestoreCaseStore:
 
 
 def ttl_seconds_from_env() -> int:
+    """Read CASE_TTL_HOURS, clamped to between 5 minutes and 7 days."""
     try:
         hours = float(os.getenv("CASE_TTL_HOURS", "24"))
     except ValueError:
@@ -186,7 +215,7 @@ def build_case_store() -> CaseStore:
     if os.getenv("CASE_STORE", "memory").strip().lower() == "firestore":
         try:
             # Lazy import: the Firestore SDK is only loaded when that backend is configured.
-            from google.cloud import firestore  # type: ignore[attr-defined]  # noqa: PLC0415
+            from google.cloud import firestore  # noqa: PLC0415
 
             client = firestore.AsyncClient(project=os.getenv("GOOGLE_CLOUD_PROJECT") or None)
             return FirestoreCaseStore(client)

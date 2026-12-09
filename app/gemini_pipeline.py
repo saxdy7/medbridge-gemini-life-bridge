@@ -73,9 +73,9 @@ def _get_candidate_models(primary_model: str) -> list[str]:
 def _generate_with_resilience(
     client: genai.Client,
     primary_model: str,
-    contents: list[object],
+    contents: list[types.PartUnionDict],
     config: types.GenerateContentConfig,
-):
+) -> types.GenerateContentResponse:
     """Try each candidate model once, in order, falling through on transient (429/5xx/timeout) and 404 errors.
 
     No same-model retry and no sleeps: the next candidate is the retry. A per-pass time budget keeps the
@@ -103,10 +103,12 @@ def _generate_with_resilience(
 
 
 def get_gemini_model() -> str:
+    """Return the configured Gemini model name (GEMINI_MODEL), with a safe default."""
     return (os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
 
 
 def is_gemini_configured() -> bool:
+    """Return whether a Gemini API key is available."""
     return bool((os.getenv("GEMINI_API_KEY") or "").strip())
 
 
@@ -144,9 +146,9 @@ def _neutralise_delimiters(value: str) -> str:
 def _build_multimodal_parts(
     text: str,
     attachments: list[tuple[bytes, str, str]],
-) -> list[object]:
+) -> list[types.PartUnionDict]:
     """Assemble in-memory Gemini content parts without touching disk."""
-    parts: list[object] = []
+    parts: list[types.PartUnionDict] = []
     if text.strip():
         safe_text = _neutralise_delimiters(text.strip())
         parts.append(f"{UNTRUSTED_OPEN}\nRAW PATIENT / CAREGIVER INPUT TEXT:\n{safe_text}\n{UNTRUSTED_CLOSE}")
@@ -192,7 +194,7 @@ def run_gemini_extraction_and_audit(
         f"using {target_lang_name} where appropriate while preserving standard medical terms and exact source quotes."
     )
 
-    pass1_contents = [
+    pass1_contents: list[types.PartUnionDict] = [
         "Extract all clinical facts from the following raw patient/caregiver input strictly following the JSON schema.",
         *input_parts,
     ]
@@ -212,7 +214,7 @@ def run_gemini_extraction_and_audit(
     if getattr(pass1_resp, "parsed", None) is not None and isinstance(pass1_resp.parsed, ExtractedMedicalData):
         extracted = pass1_resp.parsed
     else:
-        extracted = ExtractedMedicalData.model_validate_json(pass1_resp.text)
+        extracted = ExtractedMedicalData.model_validate_json(pass1_resp.text or "{}")
 
     # --- PASS 2: Independent Gemini Flash Auditor (Layer 3) ---
     pass2_system = (
@@ -228,7 +230,7 @@ def run_gemini_extraction_and_audit(
         "Assign an honest `trust_score` from 0 to 100."
     )
 
-    pass2_contents = [
+    pass2_contents: list[types.PartUnionDict] = [
         "Audit the Pass-1 JSON extraction below against the original raw input.",
         *input_parts,
         f"PASS-1 EXTRACTED JSON TO AUDIT:\n{extracted.model_dump_json(indent=2)}",
@@ -249,7 +251,7 @@ def run_gemini_extraction_and_audit(
         if getattr(pass2_resp, "parsed", None) is not None and isinstance(pass2_resp.parsed, AuditorResult):
             auditor = pass2_resp.parsed
         else:
-            auditor = AuditorResult.model_validate_json(pass2_resp.text)
+            auditor = AuditorResult.model_validate_json(pass2_resp.text or "{}")
     except Exception as exc:
         if not (_is_transient_error(exc) or _is_model_not_found_error(exc)):
             raise

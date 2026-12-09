@@ -201,6 +201,8 @@ export function Step1Intake({
                   className="surface-muted flex items-center gap-2.5 rounded-xl p-2"
                 >
                   {entry.objectUrl ? (
+                    // Local blob: preview of the user's own upload; next/image cannot optimise blob URLs.
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={entry.objectUrl}
                       alt={entry.file.name}
