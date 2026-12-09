@@ -26,7 +26,6 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=appuser:appgroup app/ ./app/
-COPY --chown=appuser:appgroup static/ ./static/
 COPY --chown=appuser:appgroup --from=frontend-builder /frontend/out ./frontend/out
 
 USER appuser

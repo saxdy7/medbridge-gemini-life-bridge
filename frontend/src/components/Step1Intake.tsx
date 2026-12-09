@@ -173,6 +173,8 @@ export function Step1Intake({
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf"
               multiple
+              tabIndex={-1}
+              aria-label={t("uploadTitle")}
               className="sr-only"
               onChange={(e) => {
                 if (e.target.files?.length) onAddFiles(e.target.files);

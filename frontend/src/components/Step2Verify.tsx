@@ -370,7 +370,7 @@ export function Step2Verify({
                       aria-label={t("medNamePlaceholder")}
                       onChange={(e) => {
                         const next = [...extracted.medications];
-                        next[idx] = { ...med, name: e.target.value };
+                        next[idx] = { ...med, name: e.target.value, generic_name: "" };
                         onExtractedChange({ ...extracted, medications: next });
                       }}
                       className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"

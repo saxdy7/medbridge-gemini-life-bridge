@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import secrets
+import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.demo_cases import get_demo_case, get_fallback_auditor_result, list_demo_cases_public
@@ -38,8 +42,10 @@ from app.schemas import (
     VerificationReport,
 )
 
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("medbridge")
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-STATIC_DIR = BASE_DIR / "static"
 FRONTEND_OUT_DIR = BASE_DIR / "frontend" / "out"
 FRONTEND_NEXT_DIR = FRONTEND_OUT_DIR / "_next"
 
@@ -61,6 +67,60 @@ ALLOWED_MIME_TYPES = {
     "video/webm",
     "video/mp4",
 }
+
+# Per-client rate limit on the Gemini-backed endpoint (protects API quota and cost from abuse)
+RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "20"))
+RATE_LIMIT_WINDOW_SECONDS = 60.0
+RATE_LIMITED_PATHS = {"/api/analyze", "/api/confirm"}
+
+# Next.js static export needs inline bootstrap scripts/styles; everything else is same-origin only.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "media-src 'self' blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class SlidingWindowRateLimiter:
+    """In-memory sliding-window limiter keyed by client IP (single Cloud Run instance scope)."""
+
+    def __init__(self, max_requests: int, window_seconds: float) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: Dict[str, Deque[float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        hits = self._hits.setdefault(key, deque())
+        while hits and now - hits[0] > self.window_seconds:
+            hits.popleft()
+        if len(hits) >= self.max_requests:
+            return False
+        hits.append(now)
+        return True
+
+    def reset(self) -> None:
+        self._hits.clear()
+
+
+rate_limiter = SlidingWindowRateLimiter(RATE_LIMIT_PER_MINUTE, RATE_LIMIT_WINDOW_SECONDS)
+
+
+def _client_ip(request: Request) -> str:
+    """Client IP behind Cloud Run's front end (first X-Forwarded-For hop), else the socket peer."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
 
 # Ephemeral in-memory HMAC secret (or SESSION_SECRET env var) — zero database, zero disk storage
 _SESSION_SECRET: bytes = (os.getenv("SESSION_SECRET") or secrets.token_hex(32)).encode("utf-8")
@@ -100,23 +160,30 @@ app.add_middleware(
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type"],
 )
 
 if FRONTEND_NEXT_DIR.exists():
     app.mount("/_next", StaticFiles(directory=str(FRONTEND_NEXT_DIR)), name="next_static")
 
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-
 @app.middleware("http")
 async def add_security_and_privacy_headers(request: Request, call_next):
-    response = await call_next(request)
+    if request.method == "POST" and request.url.path in RATE_LIMITED_PATHS:
+        if not rate_limiter.allow(_client_ip(request)):
+            response = JSONResponse(
+                status_code=429,
+                content={"detail": "Too many requests. Please wait a minute and try again."},
+                headers={"Retry-After": str(int(RATE_LIMIT_WINDOW_SECONDS))},
+            )
+        else:
+            response = await call_next(request)
+    else:
+        response = await call_next(request)
+    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), geolocation=()"
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
     if request.url.path.startswith("/api/") or request.url.path == "/health":
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -347,15 +414,11 @@ async def serve_index():
     next_index = FRONTEND_OUT_DIR / "index.html"
     if next_index.exists():
         return FileResponse(str(next_index))
-    index_path = STATIC_DIR / "index.html"
-    if index_path.exists():
-        return FileResponse(str(index_path))
-    return JSONResponse(
-        {
-            "service": "medbridge",
-            "status": "ok",
-            "message": "MedBridge API is running. Frontend build not found at frontend/out/index.html or static/index.html.",
-        }
+    return HTMLResponse(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>MedBridge API</title></head>"
+        "<body><main><h1>MedBridge API is running</h1>"
+        "<p>Frontend not built yet. Run <code>npm run build</code> in <code>frontend/</code>.</p>"
+        "</main></body></html>"
     )
 
 
@@ -436,13 +499,17 @@ async def analyze_clinical_input(
     # Execute Gemini Live Pass 1 + Pass 2 if configured, else graceful demo fallback
     if is_gemini_configured():
         try:
-            extracted, auditor = run_gemini_extraction_and_audit(
+            # Blocking SDK calls run in a worker thread so the event loop keeps serving other requests
+            extracted, auditor = await asyncio.to_thread(
+                run_gemini_extraction_and_audit,
                 text=raw_text,
                 attachments=attachments,
                 language=lang,
             )
             mode = "gemini_live"
         except Exception as exc:
+            # Log the error type only: messages could echo patient content
+            logger.error("Gemini pipeline failed: %s", type(exc).__name__)
             if demo_case:
                 extracted = demo_case["fallback_extracted"].model_copy(deep=True)
                 auditor = get_fallback_auditor_result(demo_case["id"], lang)
@@ -451,7 +518,7 @@ async def analyze_clinical_input(
             else:
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Gemini pipeline failed: {str(exc)}",
+                    detail="AI analysis is temporarily unavailable. Please try again, or use a demo case.",
                 ) from exc
     elif demo_case:
         extracted = demo_case["fallback_extracted"].model_copy(deep=True)
@@ -471,7 +538,7 @@ async def analyze_clinical_input(
     extracted = ExtractedMedicalData.model_validate(extracted.model_dump())
 
     # Layer 2: Programmatic source-quote grounding check
-    layer2 = verify_quote_grounding(extracted)
+    layer2 = verify_quote_grounding(extracted, source_text=raw_text, has_attachments=bool(attachments))
 
     # Layer 4: Deterministic pure-Python clinical safety engine
     layer4 = run_safety_engine(extracted, raw_text=raw_text, language=lang)

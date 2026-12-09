@@ -259,3 +259,39 @@ class TestLayer2QuoteGrounding:
         assert result.grounded_count == 1
         assert result.total_facts == 3
         assert len(result.ungrounded_items) == 2
+
+
+class TestLayer2QuoteMatchesSource:
+    SOURCE = "Anita Rao 62F. Taking Warf 5mg OD and Ecosprin 75 mg daily. Feeling dizzy since morning."
+
+    def _extracted(self, quote: str) -> ExtractedMedicalData:
+        return ExtractedMedicalData(
+            medications=[MedicationItem(name="Warf 5mg", generic_name="warfarin", source_quote=quote)]
+        )
+
+    def test_quote_present_in_text_is_grounded(self):
+        result = verify_quote_grounding(self._extracted("warf 5mg OD"), source_text=self.SOURCE)
+        assert result.passed is True
+        assert result.grounded_count == 1
+
+    def test_quote_with_minor_punctuation_differences_is_grounded(self):
+        result = verify_quote_grounding(self._extracted("Ecosprin 75 mg, daily"), source_text=self.SOURCE)
+        assert result.passed is True
+
+    def test_fabricated_quote_not_in_text_is_flagged(self):
+        result = verify_quote_grounding(self._extracted("Insulin 20 units at bedtime"), source_text=self.SOURCE)
+        assert result.passed is False
+        assert result.grounded_count == 0
+        assert "quote not found in input" in result.ungrounded_items[0]
+
+    def test_quotes_are_not_string_matched_when_files_are_attached(self):
+        # The quote may come from an attached image/PDF/audio, which Layer 3 audits instead
+        result = verify_quote_grounding(
+            self._extracted("Insulin 20 units at bedtime"), source_text=self.SOURCE, has_attachments=True
+        )
+        assert result.passed is True
+
+    def test_hindi_quote_matches_devanagari_source(self):
+        source = "मरीज को सीने में तेज दर्द है, BP 190/115 है।"
+        result = verify_quote_grounding(self._extracted("सीने में तेज दर्द"), source_text=source)
+        assert result.passed is True

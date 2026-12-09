@@ -57,8 +57,12 @@ try {
     }
 
     Write-Host "==> Storing secret '$SecretName' in Secret Manager..." -ForegroundColor Cyan
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     gcloud secrets describe $SecretName --project=$ProjectId 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $secretExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if (-not $secretExists) {
         gcloud secrets create $SecretName `
             --replication-policy="automatic" `
             --project=$ProjectId
@@ -92,6 +96,7 @@ try {
         --source . `
         --region $Region `
         --allow-unauthenticated `
+        --session-affinity `
         --set-secrets="GEMINI_API_KEY=${SecretName}:latest" `
         --set-env-vars="GEMINI_MODEL=gemini-2.5-flash" `
         --memory=512Mi `

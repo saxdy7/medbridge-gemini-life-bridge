@@ -56,7 +56,7 @@ export function TopNav({
 
   return (
     <>
-      <header className="no-print sticky top-0 z-50 px-4 pt-3.5 pb-2">
+      <header className="no-print sticky top-0 z-50 border-b border-black/[0.06] bg-white/75 px-4 py-2.5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-neutral-950/75">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           {/* Brand mark (Cognify playful spring tilt on hover) */}
           <div className="group flex items-center gap-3">

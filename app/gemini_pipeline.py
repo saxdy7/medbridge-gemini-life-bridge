@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 from typing import List, Tuple
 
 from google import genai
@@ -22,6 +23,12 @@ LANGUAGE_NAMES = {
     "hi": "Hindi (हिन्दी)",
     "te": "Telugu (తెలుగు)",
 }
+
+
+@lru_cache(maxsize=1)
+def get_gemini_client(api_key: str) -> genai.Client:
+    """Return one shared Gemini client per API key (reuses its HTTP connection pool across requests)."""
+    return genai.Client(api_key=api_key)
 
 
 def get_gemini_model() -> str:
@@ -74,7 +81,7 @@ def run_gemini_extraction_and_audit(
 
     model = get_gemini_model()
     target_lang_name = LANGUAGE_NAMES.get(language, "English")
-    client = genai.Client(api_key=api_key)
+    client = get_gemini_client(api_key)
 
     input_parts = _build_multimodal_parts(text, attachments)
 

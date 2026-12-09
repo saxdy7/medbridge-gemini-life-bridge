@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app.main import MAX_FILE_BYTES, MAX_FILES, app
+from app.main import MAX_FILE_BYTES, MAX_FILES, RATE_LIMIT_PER_MINUTE, app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 client = TestClient(app)
@@ -34,6 +35,21 @@ class TestSecurityHeaders:
         assert res.status_code == 200
         assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"
 
+    def test_csp_header_locks_down_sources(self):
+        res = client.get("/health")
+        csp = res.headers.get("content-security-policy", "")
+        assert "default-src 'self'" in csp
+        assert "object-src 'none'" in csp
+        assert "frame-ancestors 'none'" in csp
+
+    def test_cors_does_not_allow_unknown_origin(self):
+        res = client.get("/health", headers={"Origin": "https://evil.example"})
+        assert res.headers.get("access-control-allow-origin") is None
+
+    @pytest.mark.skipif(
+        not (REPO_ROOT / "frontend" / "out" / "index.html").exists(),
+        reason="Next.js export not built (run `npm run build` in frontend/)",
+    )
     def test_root_serves_nextjs_export_and_static_chunks(self):
         res = client.get("/")
         assert res.status_code == 200
@@ -119,14 +135,10 @@ class TestZeroDiskStorage:
 class TestRepositoryHygieneAndSecrets:
     def test_required_project_files_exist(self):
         required = [
-            "static/index.html",
-            "static/styles.css",
-            "static/app.js",
-            "static/i18n.js",
             "frontend/package.json",
+            "frontend/package-lock.json",
             "frontend/next.config.mjs",
             "frontend/src/app/page.tsx",
-            "frontend/out/index.html",
             "Dockerfile",
             "README.md",
             ".gitignore",
@@ -153,8 +165,9 @@ class TestRepositoryHygieneAndSecrets:
     def test_no_hardcoded_api_keys_in_repo(self):
         secret_patterns = [
             re.compile(r"AIza[0-9A-Za-z\-_]{30,}"),
+            re.compile(r"AQ\.[A-Za-z0-9_\-]{20,}"),
             re.compile(r"sk-[0-9A-Za-z]{20,}"),
-            re.compile(r"GEMINI_API_KEY\s*=\s*['\"]?[A-Za-z0-9_\-]{25,}['\"]?"),
+            re.compile(r"GEMINI_API_KEY\s*=\s*['\"]?[A-Za-z0-9_\-\.]{25,}['\"]?"),
         ]
         excluded_dirs = {".venv", "__pycache__", ".pytest_cache", ".git", "node_modules", ".next", "out"}
         text_extensions = {".py", ".html", ".css", ".js", ".mjs", ".ts", ".tsx", ".json", ".md", ".sh", ".ps1", ".txt", ".example"}
@@ -169,3 +182,34 @@ class TestRepositoryHygieneAndSecrets:
             content = path.read_text(encoding="utf-8", errors="ignore")
             for pattern in secret_patterns:
                 assert not pattern.search(content), f"Potential hardcoded secret found in {path}"
+
+
+class TestRateLimitAndErrorHygiene:
+    def test_analyze_is_rate_limited_per_client(self, monkeypatch):
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        headers = {"X-Forwarded-For": "203.0.113.7"}
+        for _ in range(RATE_LIMIT_PER_MINUTE):
+            res = client.post("/api/analyze", data={"demo_case_id": "en_polypharmacy"}, headers=headers)
+            assert res.status_code == 200
+        blocked = client.post("/api/analyze", data={"demo_case_id": "en_polypharmacy"}, headers=headers)
+        assert blocked.status_code == 429
+        assert blocked.headers.get("retry-after") == "60"
+
+        # A different client is not affected by the first client's limit
+        other = client.post(
+            "/api/analyze", data={"demo_case_id": "en_polypharmacy"}, headers={"X-Forwarded-For": "198.51.100.2"}
+        )
+        assert other.status_code == 200
+
+    def test_gemini_failure_does_not_leak_exception_details(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_API_KEY", "test-mock-key-not-real")
+
+        def _boom(**_kwargs):
+            raise RuntimeError("secret internal detail: patient Anita Rao")
+
+        monkeypatch.setattr("app.main.run_gemini_extraction_and_audit", _boom)
+        res = client.post("/api/analyze", data={"text": "Patient on Warf 5mg", "language": "en"})
+        assert res.status_code == 502
+        detail = res.json()["detail"]
+        assert "secret internal detail" not in detail
+        assert "Anita" not in detail

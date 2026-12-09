@@ -35,7 +35,8 @@ MedBridge deploys as a **single Google Cloud Run container** with zero CORS over
 - **Frontend (`frontend/`):** **Next.js (App Router + TypeScript + Tailwind CSS + `lucide-react`)**, statically exported (`output: 'export'`) into `frontend/out/` during Stage 1 of the Docker build (`node:20-alpine`).
 - **Backend (`app/`):** **FastAPI + Pydantic v2 + `google-genai` + `segno`** running on `python:3.12-slim` (Stage 2), serving the Next.js static bundle at `/` (and `/_next`) alongside the stateless `/api/*` verification endpoints.
 - **Clinical AI & Safety:** Dual-pass **Gemini 2.5 Flash** (Structured Extractor + Independent Auditor) paired with a deterministic pure-Python Indian/global pharmacology & multilingual red-flag engine (`app/safety_engine.py`).
-- **Security & Ops:** Non-root container (`appuser`), GCP Secret Manager (`gemini-api-key:latest`), HMAC-SHA256 confirm tokens, and zero disk/database persistence.
+- **Security & Ops:** Non-root container (`appuser`), GCP Secret Manager (`gemini-api-key:latest`), HMAC-SHA256 confirm tokens, CSP, per-IP rate limiting, and zero disk/database persistence.
+- **Efficiency:** One shared Gemini client (connection reuse), blocking SDK calls run via `asyncio.to_thread` so the server stays responsive, and a slim runtime image without test tooling.
 
 ---
 
@@ -45,7 +46,7 @@ MedBridge deploys as a **single Google Cloud Run container** with zero CORS over
 flowchart TD
     A["Messy Multimodal Input<br/>(Rx Photo / Lab PDF / Voice / Multilingual Text)"] --> B["Gemini 2.5 Flash — Pass 1<br/>Structured Clinical Extractor"]
     B --> L1["Layer 1: Pydantic v2 Schema<br/>Strict typed fields + required source_quote"]
-    L1 --> L2["Layer 2: Quote Grounding Check<br/>Flags empty or ungrounded claims"]
+    L1 --> L2["Layer 2: Quote Grounding Check<br/>Quote must exist in the submitted input"]
     L2 --> L3["Layer 3: Independent Gemini Auditor<br/>Cross-checks raw input vs Pass 1 JSON<br/>Returns trust_score & discrepancies"]
     L3 --> L4["Layer 4: Deterministic Safety Engine<br/>Indian/Global Brand Normalizer + Drug Interactions<br/>+ Allergy Cross-Reactivity + Multilingual Red Flags"]
     L4 --> L5{"Layer 5: Mandatory Human Confirm Gate<br/>HMAC-SHA256 confirmation_token<br/>Server-side locked: true until user_confirmed=true"}
@@ -55,7 +56,7 @@ flowchart TD
 
 ### Why 5 Layers Matter in Clinical AI
 1. **Layer 1 — Strict Pydantic v2 Validation:** Every extracted medication, allergy, condition, vital/lab, and symptom requires a structured schema including a mandatory `source_quote`.
-2. **Layer 2 — Programmatic Source-Quote Grounding:** Verifies every extracted item carries a non-empty verbatim quote from the source input and flags ungrounded claims.
+2. **Layer 2 — Programmatic Source-Quote Grounding:** Every extracted item must carry a verbatim `source_quote`, and for text input that quote must actually appear in what the user submitted (Unicode-aware, tolerant of punctuation and spacing; 80% word-overlap fallback). Fabricated quotes are flagged as `quote not found in input`. Quotes taken from attached images, PDFs or audio cannot be string-matched, so Layer 3 audits those.
 3. **Layer 3 — Independent Gemini Flash Auditor:** A second, isolated Gemini 2.5 Flash call receives the original input alongside the Pass 1 JSON to detect hallucinations, dosage ambiguities, unsupported facts, and missing critical info (`trust_score`, `discrepancies`, `missing_critical_info`).
 4. **Layer 4 — Deterministic Clinical Safety Engine (`app/safety_engine.py`):** Pure Python, zero-hallucination clinical checks:
    - **Indian & Global Brand-to-Generic Normalizer:** Maps `Ecosprin`/`Disprin` → `aspirin`, `Crocin`/`Dolo` → `paracetamol`, `Augmentin`/`Mox` → `amoxicillin`, `Acitrom`/`Warf` → `warfarin`, `Brufen`/`Combiflam` → `ibuprofen`, `Sorbitrate` → `nitroglycerin`, `Suhagra`/`Viagra` → `sildenafil`, `Septran`/`Bactrim` → `sulfamethoxazole`, `Glycomet` → `metformin`, `Clopilet`, `Pantocid`, `Omez`, `Atorva`, `Telma`, `Voveran`, etc.
@@ -83,7 +84,10 @@ MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, 
 ## Security & Zero-Storage Privacy Architecture
 
 - **Zero Disk & Zero Database Storage:** Uploaded images, PDFs, audio, and extracted patient records are processed strictly in RAM and discarded immediately after the response.
-- **Hardened HTTP Security Headers:** Middleware enforces `Cache-Control: no-store` on `/api/*`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`.
+- **Hardened HTTP Security Headers:** Middleware enforces a `Content-Security-Policy` (same-origin only, `object-src 'none'`, `frame-ancestors 'none'`), `Cache-Control: no-store` on `/api/*`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a `Permissions-Policy` that only allows the microphone.
+- **Rate Limiting:** `POST /api/analyze` and `/api/confirm` are limited per client IP (default 20/min, `RATE_LIMIT_PER_MINUTE`) with `429` + `Retry-After`, protecting the Gemini quota.
+- **No Error Leakage:** Gemini failures return a generic message; server logs record only the exception type, never patient text.
+- **Strict CORS:** only the local Next.js dev origin, `GET/POST/OPTIONS`, `Content-Type` header.
 - **Strict Upload Guardrails:** Enforces `<= 5 MB` per file, `<= 3` files per request, and strict MIME allowlisting (`JPEG`, `PNG`, `WEBP`, `PDF`, `WEBM`, `WAV`, `MP3`, `OGG`, `MP4`).
 - **Cryptographic Confirm Gate:** HMAC-SHA256 `confirmation_token` bound to `analysis_id` using an ephemeral in-memory secret (or `SESSION_SECRET` env var).
 - **No Hardcoded Secrets:** API keys are injected at runtime via environment variables locally or **Google Cloud Secret Manager** (`gemini-api-key:latest`) on Cloud Run.
@@ -95,7 +99,7 @@ MedBridge supports **English (`en`)**, **Hindi (`hi` — हिन्दी)**, 
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/` | Serves the MedBridge Next.js static export (`frontend/out/index.html`, with fallback to `static/index.html`). |
+| `GET` | `/` | Serves the MedBridge Next.js static export (`frontend/out/index.html`). |
 | `GET` | `/health` | Health check returning `{status, service, model, gemini_configured, stateless, languages}`. |
 | `GET` | `/api/demo-cases` | Returns the 3 built-in multilingual demo scenarios (`en_polypharmacy`, `hi_chest_pain`, `te_allergy_lab`). |
 | `POST` | `/api/analyze` | `multipart/form-data` (`text`, `language`, `demo_case_id`, `files`, `audio`). Runs Layers 1–4 and returns `locked: true`, `confirmation_token`, `extracted`, and `verification`. |
@@ -113,8 +117,8 @@ python -m venv .venv
 # macOS / Linux:
 # source .venv/bin/activate
 
-# 2. Install backend dependencies
-pip install -r requirements.txt
+# 2. Install backend + test dependencies (runtime image installs only requirements.txt)
+pip install -r requirements-dev.txt
 
 # 3. Build the Next.js static frontend (served directly by FastAPI)
 cd frontend
@@ -167,7 +171,7 @@ pytest -v
 Coverage includes:
 - `tests/test_safety_engine.py`: Indian brand normalization, drug-drug interactions, allergy cross-reactivity, and English/Hindi/Telugu red-flag detection.
 - `tests/test_api_and_pipeline.py`: All endpoints, mocked Gemini Pass 1 + Pass 2 auditor hallucination detection, HMAC confirm gate enforcement, user-edit safety recheck, and SVG QR card generation.
-- `tests/test_security_and_hygiene.py`: Security headers, 5 MB file limit & MIME rejection, zero-disk-write verification, and static secret hygiene.
+- `tests/test_security_and_hygiene.py`: CSP and security headers, CORS, rate limiting, no error leakage, 5 MB file limit & MIME rejection, zero-disk-write verification, and secret hygiene.
 
 ---
 
