@@ -1,6 +1,14 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+:root {
+  --font-urbanist: "Urbanist";
+  --font-space-grotesk: "Space Grotesk";
+  --font-devanagari: "Noto Sans Devanagari";
+  --font-telugu: "Noto Sans Telugu";
+  --font-indic: "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati";
+}
+
 
 :root {
   --card-glass: oklch(1 0 0 / 0.72);

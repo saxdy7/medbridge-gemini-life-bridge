@@ -1,39 +1,34 @@
 import type { Metadata } from "next";
-import {
-  Noto_Sans_Devanagari,
-  Noto_Sans_Telugu,
-  Space_Grotesk,
-  Urbanist,
-} from "next/font/google";
+// Fonts are self-hosted from npm (@fontsource): no network fetch at build time, no third-party font requests at runtime.
+import "@fontsource/urbanist/latin-400.css";
+import "@fontsource/urbanist/latin-500.css";
+import "@fontsource/urbanist/latin-600.css";
+import "@fontsource/urbanist/latin-700.css";
+import "@fontsource/space-grotesk/latin-500.css";
+import "@fontsource/space-grotesk/latin-600.css";
+import "@fontsource/space-grotesk/latin-700.css";
+import "@fontsource/noto-sans-devanagari/devanagari-400.css";
+import "@fontsource/noto-sans-devanagari/devanagari-600.css";
+import "@fontsource/noto-sans-devanagari/devanagari-700.css";
+import "@fontsource/noto-sans-telugu/telugu-400.css";
+import "@fontsource/noto-sans-telugu/telugu-600.css";
+import "@fontsource/noto-sans-telugu/telugu-700.css";
+import "@fontsource/noto-sans-tamil/tamil-400.css";
+import "@fontsource/noto-sans-tamil/tamil-600.css";
+import "@fontsource/noto-sans-tamil/tamil-700.css";
+import "@fontsource/noto-sans-kannada/kannada-400.css";
+import "@fontsource/noto-sans-kannada/kannada-600.css";
+import "@fontsource/noto-sans-kannada/kannada-700.css";
+import "@fontsource/noto-sans-malayalam/malayalam-400.css";
+import "@fontsource/noto-sans-malayalam/malayalam-600.css";
+import "@fontsource/noto-sans-malayalam/malayalam-700.css";
+import "@fontsource/noto-sans-bengali/bengali-400.css";
+import "@fontsource/noto-sans-bengali/bengali-600.css";
+import "@fontsource/noto-sans-bengali/bengali-700.css";
+import "@fontsource/noto-sans-gujarati/gujarati-400.css";
+import "@fontsource/noto-sans-gujarati/gujarati-600.css";
+import "@fontsource/noto-sans-gujarati/gujarati-700.css";
 import "./globals.css";
-
-const urbanist = Urbanist({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-urbanist",
-  display: "swap",
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-space-grotesk",
-  display: "swap",
-});
-
-const notoDevanagari = Noto_Sans_Devanagari({
-  subsets: ["devanagari"],
-  weight: ["400", "600", "700"],
-  variable: "--font-devanagari",
-  display: "swap",
-});
-
-const notoTelugu = Noto_Sans_Telugu({
-  subsets: ["telugu"],
-  weight: ["400", "600", "700"],
-  variable: "--font-telugu",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "MedBridge — From Chaos to Action · The Gemini Life Bridge",
@@ -49,7 +44,6 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${urbanist.variable} ${spaceGrotesk.variable} ${notoDevanagari.variable} ${notoTelugu.variable}`}
       suppressHydrationWarning
     >
       <body className="font-sans antialiased selection:bg-emerald-500/20">{children}</body>
