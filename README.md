@@ -7,6 +7,8 @@
 [![Privacy by default](https://img.shields.io/badge/Privacy-Nothing%20stored%20unless%20you%20save-2E7D32)](#storage-opt-in-expiring-handoff-links-google-cloud-firestore)
 [![Storage](https://img.shields.io/badge/Storage-Google%20Cloud%20Firestore%20%2B%20TTL-FFA000)](#storage-opt-in-expiring-handoff-links-google-cloud-firestore)
 
+**Live demo:** https://medbridge-kyst.onrender.com (free instance: the first request after idle can take ~50 s to wake). Health: https://medbridge-kyst.onrender.com/health
+
 > **Live Cloud Run URL:** `https://medbridge-<project-hash>-el.a.run.app` *(update after running `./deploy/deploy_cloud_run.sh`)*
 
 **MedBridge** turns chaotic, real-world medical inputs — handwritten prescriptions, lab reports, pill-strip photos, voice recordings, and panicked multilingual notes — into **verified, life-saving clinical actions**: an SBAR ER Handoff Summary, Medication & Allergy Checklist, Red-Flag Alerts, and an offline-scannable QR Emergency Health Card.
@@ -162,6 +164,8 @@ Open **http://localhost:8080** in your browser.
 ---
 
 ## Deploy to Render (live demo)
+
+Live: **https://medbridge-kyst.onrender.com**
 
 The repo ships a [`render.yaml`](render.yaml) Blueprint (Docker, `/health` check, generated `SESSION_SECRET`):
 
