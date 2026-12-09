@@ -14,6 +14,8 @@ $ErrorActionPreference = "Stop"
 
 $ServiceName = "medbridge"
 $SecretName = "gemini-api-key"
+$SessionSecretName = "medbridge-session-secret"
+$GeminiModel = $(if ($env:GEMINI_MODEL) { $env:GEMINI_MODEL } else { "gemini-flash-lite-latest" })
 
 if ([string]::IsNullOrWhiteSpace($ProjectId)) {
     $ProjectId = (gcloud config get-value project 2>$null).Trim()
@@ -38,7 +40,24 @@ try {
         cloudbuild.googleapis.com `
         secretmanager.googleapis.com `
         artifactregistry.googleapis.com `
+        firestore.googleapis.com `
         --project=$ProjectId
+
+    Write-Host "==> Ensuring Firestore (Native mode) database for opt-in saved handoffs..." -ForegroundColor Cyan
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    gcloud firestore databases describe --database="(default)" --project=$ProjectId 2>$null | Out-Null
+    $dbExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if (-not $dbExists) {
+        gcloud firestore databases create --location=$Region --type=firestore-native --project=$ProjectId
+    }
+    # TTL policy: Firestore deletes each saved handoff automatically once expires_at passes.
+    gcloud firestore fields ttls update expires_at `
+        --collection-group=handoff_cases `
+        --enable-ttl `
+        --async `
+        --project=$ProjectId | Out-Null
 
     $ApiKey = $env:GEMINI_API_KEY
     if ([string]::IsNullOrWhiteSpace($ApiKey)) {
@@ -82,6 +101,25 @@ try {
         $ApiKey = $null
     }
 
+    # Stable HMAC secret shared by all instances (confirmation tokens survive scaling/restarts).
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    gcloud secrets describe $SessionSecretName --project=$ProjectId 2>$null | Out-Null
+    $sessionExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if (-not $sessionExists) {
+        gcloud secrets create $SessionSecretName --replication-policy="automatic" --project=$ProjectId
+        $TempFile = [System.IO.Path]::GetTempFileName()
+        try {
+            $Bytes = New-Object byte[] 32
+            [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($Bytes)
+            [System.IO.File]::WriteAllText($TempFile, [Convert]::ToBase64String($Bytes), (New-Object System.Text.UTF8Encoding($false)))
+            gcloud secrets versions add $SessionSecretName --data-file=$TempFile --project=$ProjectId | Out-Null
+        } finally {
+            if (Test-Path $TempFile) { Remove-Item -Force $TempFile }
+        }
+    }
+
     Write-Host "==> Granting Cloud Run runtime service account access to '$SecretName'..." -ForegroundColor Cyan
     $ProjectNumber = (gcloud projects describe $ProjectId --format="value(projectNumber)").Trim()
     $RuntimeSA = "${ProjectNumber}-compute@developer.gserviceaccount.com"
@@ -90,6 +128,14 @@ try {
         --member="serviceAccount:$RuntimeSA" `
         --role="roles/secretmanager.secretAccessor" `
         --project=$ProjectId | Out-Null
+    gcloud secrets add-iam-policy-binding $SessionSecretName `
+        --member="serviceAccount:$RuntimeSA" `
+        --role="roles/secretmanager.secretAccessor" `
+        --project=$ProjectId | Out-Null
+    gcloud projects add-iam-policy-binding $ProjectId `
+        --member="serviceAccount:$RuntimeSA" `
+        --role="roles/datastore.user" `
+        --condition=None | Out-Null
 
     Write-Host "==> Deploying $ServiceName to Cloud Run ($Region)..." -ForegroundColor Cyan
     gcloud run deploy $ServiceName `
@@ -97,8 +143,8 @@ try {
         --region $Region `
         --allow-unauthenticated `
         --session-affinity `
-        --set-secrets="GEMINI_API_KEY=${SecretName}:latest" `
-        --set-env-vars="GEMINI_MODEL=gemini-flash-latest" `
+        --set-secrets="GEMINI_API_KEY=${SecretName}:latest,SESSION_SECRET=${SessionSecretName}:latest" `
+        --set-env-vars="GEMINI_MODEL=$GeminiModel,CASE_STORE=firestore,CASE_TTL_HOURS=24,GOOGLE_CLOUD_PROJECT=$ProjectId" `
         --memory=512Mi `
         --cpu=1 `
         --max-instances=5 `

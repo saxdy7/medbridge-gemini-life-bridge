@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import Annotated
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.case_store import build_case_store, is_valid_case_id, ttl_seconds_from_env
 from app.demo_cases import get_demo_case, get_fallback_auditor_result, list_demo_cases_public
 from app.gemini_pipeline import (
     detect_input_language,
@@ -41,6 +42,8 @@ from app.schemas import (
     ERHandoffSummary,
     ExtractedMedicalData,
     SafetyEngineResult,
+    SavedCaseResponse,
+    StoredCaseResponse,
     SupportedLanguage,
     VerificationReport,
 )
@@ -55,6 +58,10 @@ logger = logging.getLogger("medbridge")
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_OUT_DIR = BASE_DIR / "frontend" / "out"
 FRONTEND_NEXT_DIR = FRONTEND_OUT_DIR / "_next"
+
+# Opt-in, expiring storage for human-verified handoffs (Firestore on Cloud Run, memory locally).
+case_store = build_case_store()
+CASE_TTL_SECONDS = ttl_seconds_from_env()
 
 MAX_FILES = 3
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB per file
@@ -78,7 +85,7 @@ ALLOWED_MIME_TYPES = {
 # Per-client rate limit on the Gemini-backed endpoint (protects API quota and cost from abuse)
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "20"))
 RATE_LIMIT_WINDOW_SECONDS = 60.0
-RATE_LIMITED_PATHS = {"/api/analyze", "/api/confirm"}
+RATE_LIMITED_PATHS = {"/api/analyze", "/api/confirm", "/api/cases"}
 
 # Next.js static export needs inline bootstrap scripts/styles; everything else is same-origin only.
 CONTENT_SECURITY_POLICY = (
@@ -145,8 +152,8 @@ app.add_middleware(
         "http://127.0.0.1:3000",
     ],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Delete-Token"],
 )
 
 if FRONTEND_NEXT_DIR.exists():
@@ -393,6 +400,8 @@ async def health_check():
         "model": get_gemini_model(),
         "gemini_configured": is_gemini_configured(),
         "stateless": True,
+        "storage": case_store.backend,
+        "storage_mode": "opt-in, expiring",
         "languages": list(LANGUAGES),
     }
 
@@ -526,8 +535,8 @@ async def analyze_clinical_input(
     )
 
 
-@app.post("/api/confirm", response_model=ConfirmResponse)
-async def confirm_and_unlock_actions(payload: ConfirmRequest):
+def _build_confirm_response(payload: ConfirmRequest) -> ConfirmResponse:
+    """Layer-5 gate + server-side rebuild of every verified output from the confirmed facts."""
     # Layer 5 Enforcement: Mandatory Human-in-the-Loop Confirmation Gate
     if not payload.user_confirmed:
         raise HTTPException(
@@ -570,3 +579,59 @@ async def confirm_and_unlock_actions(payload: ConfirmRequest):
         safety_recheck=safety_recheck,
         stateless_notice=STATELESS_NOTICES[lang],
     )
+
+
+@app.post("/api/confirm", response_model=ConfirmResponse)
+async def confirm_and_unlock_actions(payload: ConfirmRequest):
+    return _build_confirm_response(payload)
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@app.post("/api/cases", response_model=SavedCaseResponse, status_code=201)
+async def save_verified_case(payload: ConfirmRequest):
+    """Opt-in: save the server-rebuilt verified handoff under an unguessable, expiring link.
+
+    The stored content is rebuilt here from the signed, human-confirmed request, so a client
+    cannot store arbitrary text, and nothing is saved unless the user explicitly asks.
+    """
+    result = _build_confirm_response(payload)
+    try:
+        receipt = await case_store.save(result.model_dump(mode="json"), CASE_TTL_SECONDS)
+    except Exception as exc:
+        logger.error("Case store save failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Saving is temporarily unavailable.") from exc
+    return SavedCaseResponse(
+        case_id=receipt.case_id,
+        delete_token=receipt.delete_token,
+        saved_at_utc=_iso(receipt.saved_at),
+        expires_at_utc=_iso(receipt.expires_at),
+        storage_backend=case_store.backend,
+    )
+
+
+@app.get("/api/cases/{case_id}", response_model=StoredCaseResponse)
+async def get_verified_case(case_id: str):
+    if not is_valid_case_id(case_id):
+        raise HTTPException(status_code=404, detail="Case not found or expired.")
+    case = await case_store.get(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found or expired.")
+    return StoredCaseResponse(
+        case_id=case.case_id,
+        saved_at_utc=_iso(case.saved_at),
+        expires_at_utc=_iso(case.expires_at),
+        storage_backend=case_store.backend,
+        result=ConfirmResponse.model_validate(case.result),
+    )
+
+
+@app.delete("/api/cases/{case_id}", status_code=204)
+async def delete_verified_case(
+    case_id: str,
+    x_delete_token: Annotated[str, Header(min_length=1, max_length=128)],
+):
+    if not is_valid_case_id(case_id) or not await case_store.delete(case_id, x_delete_token):
+        raise HTTPException(status_code=404, detail="Case not found, expired, or wrong delete token.")

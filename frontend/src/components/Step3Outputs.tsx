@@ -29,6 +29,8 @@ interface Step3OutputsProps {
   onToggleChecklist: (id: string) => void;
   onCopySummary: () => void;
   onWipeMemory: () => void;
+  /** True when the user chose to save this handoff, so the zero-storage notice no longer applies. */
+  isSaved?: boolean;
 }
 
 type OutputTab = "alerts" | "handoff" | "checklist" | "qr";
@@ -47,6 +49,7 @@ export function Step3Outputs({
   onToggleChecklist,
   onCopySummary,
   onWipeMemory,
+  isSaved = false,
 }: Step3OutputsProps) {
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
     translate(lang, key, params);
@@ -109,7 +112,7 @@ export function Step3Outputs({
           <p className="mt-1 text-xs text-neutral-700 dark:text-neutral-200">
             <span>{t("verifiedAtLabel")} </span>
             <strong>{confirmed.confirmed_at_utc}</strong>
-            <span className="ml-2">· {t("statelessNotice")}</span>
+            {!isSaved && <span className="ml-2">· {t("statelessNotice")}</span>}
           </p>
         </div>
 

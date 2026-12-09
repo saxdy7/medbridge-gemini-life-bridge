@@ -4,8 +4,21 @@ import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Step1Intake, type AttachedFile } from "@/components/Step1Intake";
 import { Step2Verify } from "@/components/Step2Verify";
+import { RecentCases } from "@/components/RecentCases";
+import { SaveCaseCard } from "@/components/SaveCaseCard";
 import { Step3Outputs } from "@/components/Step3Outputs";
 import { TopNav } from "@/components/TopNav";
+import {
+  caseShareUrl,
+  deleteCase,
+  forgetCase,
+  isValidCaseId,
+  loadCase,
+  readRecentCases,
+  rememberCase,
+  saveCase,
+  type RecentCase,
+} from "@/lib/cases";
 import { getApiBase, translate } from "@/lib/i18n";
 import type {
   AnalyzeResponse,
@@ -14,6 +27,7 @@ import type {
   DemoCaseItem,
   ExtractedMedicalData,
   HealthResponse,
+  SavedCaseResponse,
   SupportedLanguage,
 } from "@/lib/types";
 
@@ -60,6 +74,13 @@ export default function MedBridgePage() {
   const [confirmed, setConfirmed] = useState<ConfirmResponse | null>(null);
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
   const [disclaimer, setDisclaimer] = useState<string | null>(null);
+
+  // Opt-in saved handoff (server link) + links remembered on this device
+  const [savedCase, setSavedCase] = useState<SavedCaseResponse | null>(null);
+  const [isSavingCase, setIsSavingCase] = useState(false);
+  const [openedFromLink, setOpenedFromLink] = useState(false);
+  const [recentCases, setRecentCases] = useState<RecentCase[]>([]);
+  const lastConfirmBodyRef = useRef<unknown>(null);
 
   // Banners & ARIA live region
   const bannerRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +129,14 @@ export default function MedBridgePage() {
       .then((data) => setDemoCases(Array.isArray(data.cases) ? data.cases : []))
       .catch(() => setDemoCases([]))
       .finally(() => setDemoLoading(false));
+  }, []);
+
+  // Recent saved links on this device, and open a shared link (/?case=<id>)
+  useEffect(() => {
+    setRecentCases(readRecentCases());
+    const caseId = new URLSearchParams(window.location.search).get("case");
+    if (isValidCaseId(caseId)) void openSavedCase(caseId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Cleanup object URLs on unmount
@@ -309,23 +338,28 @@ export default function MedBridgePage() {
       allergies: extracted.allergies.filter((a) => a.substance.trim().length > 0),
     };
 
+    const confirmBody = {
+      analysis_id: analysis.analysis_id,
+      confirmation_token: analysis.confirmation_token,
+      user_confirmed: true,
+      language: lang,
+      extracted: cleanExtracted,
+    };
+
     try {
       const res = await fetch(`${getApiBase()}/api/confirm`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          analysis_id: analysis.analysis_id,
-          confirmation_token: analysis.confirmation_token,
-          user_confirmed: true,
-          language: lang,
-          extracted: cleanExtracted,
-        }),
+        body: JSON.stringify(confirmBody),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(payload.detail || `Confirmation failed (HTTP ${res.status})`);
       }
       const data = payload as ConfirmResponse;
+      lastConfirmBodyRef.current = confirmBody;
+      setSavedCase(null);
+      setOpenedFromLink(false);
       setConfirmed(data);
       setChecklist(data.medication_allergy_checklist || []);
       setCurrentStep(3);
@@ -353,9 +387,80 @@ export default function MedBridgePage() {
     setChecklist([]);
     setUserChecked(false);
     setDisclaimer(null);
+    setSavedCase(null);
+    setOpenedFromLink(false);
+    lastConfirmBodyRef.current = null;
+    if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
     setCurrentStep(1);
     setBanner({ text: t("memoryWipedToast"), tone: "success" });
     setLiveStatus(t("memoryWipedToast"));
+  };
+
+  async function openSavedCase(caseId: string) {
+    setBanner(null);
+    try {
+      const stored = await loadCase(caseId);
+      const known = readRecentCases().find((c) => c.caseId === caseId);
+      lastConfirmBodyRef.current = null;
+      setOpenedFromLink(true);
+      setSavedCase({
+        case_id: stored.case_id,
+        delete_token: known?.deleteToken ?? "",
+        saved_at_utc: stored.saved_at_utc,
+        expires_at_utc: stored.expires_at_utc,
+        storage_backend: stored.storage_backend,
+      });
+      setLang(stored.result.language);
+      setConfirmed(stored.result);
+      setChecklist(stored.result.medication_allergy_checklist || []);
+      setExtracted(null);
+      setCurrentStep(3);
+      window.history.replaceState(null, "", `/?case=${encodeURIComponent(caseId)}`);
+    } catch {
+      setRecentCases(forgetCase(caseId));
+      setBanner({ text: t("caseLoadFailed"), tone: "error" });
+    }
+  }
+
+  const handleSaveCase = async () => {
+    if (!confirmed || !lastConfirmBodyRef.current) return;
+    setIsSavingCase(true);
+    setBanner(null);
+    try {
+      const receipt = await saveCase(lastConfirmBodyRef.current);
+      setSavedCase(receipt);
+      const sbar = confirmed.er_handoff_summary;
+      setRecentCases(
+        rememberCase({
+          caseId: receipt.case_id,
+          deleteToken: receipt.delete_token,
+          savedAt: receipt.saved_at_utc,
+          expiresAt: receipt.expires_at_utc,
+          triage: sbar.triage_level,
+          title: (sbar.situation || "MedBridge handoff").slice(0, 90),
+        }),
+      );
+      setLiveStatus(t("caseSavedTitle"));
+    } catch (err) {
+      setBanner({ text: err instanceof Error ? err.message : "Could not save.", tone: "error" });
+    } finally {
+      setIsSavingCase(false);
+    }
+  };
+
+  const handleDeleteCase = async () => {
+    if (!savedCase?.delete_token) return;
+    try {
+      await deleteCase(savedCase.case_id, savedCase.delete_token);
+      setRecentCases(forgetCase(savedCase.case_id));
+      setSavedCase(null);
+      setOpenedFromLink(false);
+      if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
+      setBanner({ text: t("caseDeletedToast"), tone: "success" });
+      setLiveStatus(t("caseDeletedToast"));
+    } catch (err) {
+      setBanner({ text: err instanceof Error ? err.message : "Could not delete.", tone: "error" });
+    }
   };
 
   const voiceStatusText =
@@ -462,6 +567,17 @@ export default function MedBridgePage() {
           />
         )}
 
+        {currentStep === 1 && (
+          <div className="mt-5">
+            <RecentCases
+              lang={lang}
+              cases={recentCases}
+              onOpen={(id) => void openSavedCase(id)}
+              onForget={(id) => setRecentCases(forgetCase(id))}
+            />
+          </div>
+        )}
+
         {currentStep === 2 && analysis && extracted && (
           <Step2Verify
             lang={lang}
@@ -502,7 +618,32 @@ export default function MedBridgePage() {
               setLiveStatus(t("copiedFeedback"));
             }}
             onWipeMemory={handleWipeMemory}
+            isSaved={Boolean(savedCase)}
           />
+        )}
+
+        {currentStep === 3 && confirmed && (
+          <div className="mt-5">
+            <SaveCaseCard
+              lang={lang}
+              saved={savedCase}
+              canSave={!openedFromLink && lastConfirmBodyRef.current !== null}
+              isSaving={isSavingCase}
+              shareUrl={savedCase ? caseShareUrl(savedCase.case_id) : null}
+              onSave={() => void handleSaveCase()}
+              onCopyLink={async () => {
+                if (!savedCase) return;
+                try {
+                  await navigator.clipboard.writeText(caseShareUrl(savedCase.case_id));
+                } catch {
+                  // clipboard blocked: the link is shown on screen
+                }
+                setBanner({ text: t("copiedFeedback"), tone: "success" });
+                setLiveStatus(t("copiedFeedback"));
+              }}
+              onDelete={() => void handleDeleteCase()}
+            />
+          </div>
         )}
       </main>
 

@@ -2,7 +2,8 @@
 
 import React from "react";
 import { Lock, Moon, ShieldCheck, Sun } from "lucide-react";
-import { LANGUAGE_OPTIONS, translate } from "@/lib/i18n";
+import { translate } from "@/lib/i18n";
+import { LanguageMenu } from "./LanguageMenu";
 import type { HealthResponse, SupportedLanguage } from "@/lib/types";
 
 interface TopNavProps {
@@ -51,12 +52,12 @@ export function TopNav({
 
   return (
     <>
-      <header className="no-print sticky top-0 z-50 border-b border-black/[0.06] bg-white/75 px-4 py-2.5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-neutral-950/75">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+      <header className="no-print sticky top-0 z-50 border-b border-black/[0.06] bg-white/75 px-3 py-2 backdrop-blur-xl sm:px-4 sm:py-2.5 dark:border-white/[0.08] dark:bg-neutral-950/75">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 sm:flex-wrap sm:gap-3">
           {/* Brand mark (Cognify playful spring tilt on hover) */}
-          <div className="group flex items-center gap-3">
+          <div className="group flex min-w-0 items-center gap-2.5 sm:gap-3">
             <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-white shadow-md transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-105 dark:bg-white dark:text-neutral-950"
+              className="flex h-9 w-9 shrink-0 items-center sm:h-10 sm:w-10 justify-center rounded-xl bg-neutral-900 text-white shadow-md transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-105 dark:bg-white dark:text-neutral-950"
               aria-hidden="true"
             >
               <svg
@@ -74,76 +75,36 @@ export function TopNav({
                 <path d="M3 18c3-4 6-6 9-6s6 2 9 6" strokeOpacity="0.65" strokeWidth="1.8" />
               </svg>
             </div>
-            <div>
-              <h1 className="font-heading text-lg font-bold leading-tight tracking-tight">
+            <div className="min-w-0">
+              <h1 className="font-heading text-base sm:text-lg font-bold leading-tight tracking-tight">
                 {t("appTitle")}
               </h1>
-              <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+              <p className="hidden truncate text-xs font-medium text-neutral-600 dark:text-neutral-400 sm:block">
                 {t("appSubtitle")}
               </p>
             </div>
           </div>
 
           {/* Floating frosted pill controls */}
-          <div className="glass-card flex flex-wrap items-center gap-2 rounded-full px-2 py-1.5">
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+          <div className="glass-card flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-1 sm:flex-wrap sm:gap-2 sm:px-2 sm:py-1.5">
+            <span
+              title={t("privacyBadge")}
+              className="inline-flex h-8 w-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 text-xs font-semibold text-emerald-800 dark:text-emerald-300 lg:h-auto lg:w-auto lg:px-2.5 lg:py-1"
+            >
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{t("privacyBadge")}</span>
+              <span className="sr-only lg:not-sr-only">{t("privacyBadge")}</span>
             </span>
 
             <span
-              className="surface-muted inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold"
+              title={healthLabel}
+              className="surface-muted inline-flex h-8 w-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full text-xs font-semibold md:h-auto md:w-auto md:px-2.5 md:py-1"
               aria-live="polite"
             >
               <span className={`h-2 w-2 shrink-0 rounded-full ${healthDotClass}`} aria-hidden="true" />
-              <span>{healthLabel}</span>
+              <span className="sr-only md:not-sr-only">{healthLabel}</span>
             </span>
 
-            <label className="surface-muted relative inline-flex min-h-[32px] items-center rounded-full pl-2.5 pr-1 text-xs font-semibold">
-              <span className="sr-only">Language / भाषा</span>
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="pointer-events-none shrink-0 text-neutral-500 dark:text-neutral-400"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <path d="M2 12h20" />
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-              </svg>
-              <select
-                value={lang}
-                onChange={(e) => onLangChange(e.target.value as SupportedLanguage)}
-                className="cursor-pointer appearance-none rounded-full bg-transparent py-1 pl-1.5 pr-6 text-xs font-semibold text-neutral-900 outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 dark:text-white dark:focus-visible:ring-white"
-              >
-                {LANGUAGE_OPTIONS.map((item) => (
-                  <option key={item.code} value={item.code} lang={item.code} className="text-neutral-900">
-                    {item.native}
-                    {item.code !== "en" ? ` · ${item.english}` : ""}
-                  </option>
-                ))}
-              </select>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="pointer-events-none absolute right-2.5 text-neutral-500 dark:text-neutral-400"
-                aria-hidden="true"
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </label>
+            <LanguageMenu lang={lang} onChange={onLangChange} />
 
             <button
               type="button"
@@ -159,10 +120,10 @@ export function TopNav({
       </header>
 
       {/* Centered Cognify Floating Pill 3-Step Rail (strictly non-wrapping for Telugu/Hindi) */}
-      <div className="no-print mx-auto mt-2 mb-5 flex max-w-6xl justify-center px-4">
+      <div className="no-print mx-auto mt-2 mb-5 flex max-w-6xl justify-center px-3 sm:px-4">
         <nav
           aria-label="MedBridge 3-step workflow"
-          className="glass-card inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1.5"
+          className="glass-card grid w-full grid-cols-3 gap-1 rounded-2xl p-1 sm:inline-flex sm:w-auto sm:max-w-full sm:items-center sm:rounded-full sm:p-1.5"
         >
           {[
             { num: 1 as const, label: t("step1Short"), enabled: true },
@@ -181,7 +142,7 @@ export function TopNav({
                 disabled={!step.enabled}
                 aria-current={isActive ? "step" : undefined}
                 onClick={() => step.enabled && onStepChange(step.num)}
-                className={`inline-flex min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-all ${
+                className={`flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-center text-[11px] font-semibold leading-tight transition-all sm:min-h-[38px] sm:shrink-0 sm:flex-row sm:gap-2 sm:whitespace-nowrap sm:rounded-full sm:px-4 sm:text-sm ${
                   isActive
                     ? "bg-neutral-900 text-white shadow-md dark:bg-white dark:text-neutral-950"
                     : isCompleted
@@ -202,10 +163,10 @@ export function TopNav({
                 >
                   {step.num}
                 </span>
-                <span>{step.label}</span>
+                <span className="line-clamp-2 break-words [overflow-wrap:anywhere] sm:line-clamp-none">{step.label.replace(/^d+.s*/, "")}</span>
                 {step.num === 3 && (
                   <span
-                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                    className={`hidden items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider sm:inline-flex ${
                       isActive
                         ? "bg-white/20 text-current dark:bg-black/15"
                         : "bg-black/5 text-neutral-600 dark:bg-white/10 dark:text-neutral-300"

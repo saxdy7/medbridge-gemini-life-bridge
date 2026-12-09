@@ -18,4 +18,4 @@ Verified outputs: red-flag alerts · SBAR ER handoff · med/allergy checklist ·
 * **Resilient Gemini calls** — model chain `gemini-flash-latest → gemini-flash-lite-latest → gemini-3.5-flash`, 25 s timeout, 40 s budget per pass, auditor degrades to `trust_score=0` instead of failing; demo cases fall back to offline results.
 * **Safety engine** — each rule is a small pure function over a shared `_RuleContext` (`DRUG_INTERACTION_RULES`, `RED_FLAG_RULES`), so adding a rule is one function + one table entry.
 * **Localisation** — `app/locales.py` holds alert text, SBAR templates, disclaimers and notices for 9 languages with English fallback; the frontend has `src/lib/i18n.ts` + `src/lib/i18n-extra.ts` with the same fallback rule.
-* **Stateless** — no DB, no disk, no session store; Cloud Run / Render scale to zero.
+* **Stateless compute, opt-in storage** — no disk, no session store; Cloud Run scales to zero. The only persisted data is a human-confirmed handoff the user explicitly saves, in Cloud Firestore with a 24 h TTL (`app/case_store.py`, in-memory fallback locally).

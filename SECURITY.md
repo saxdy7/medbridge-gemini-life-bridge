@@ -9,7 +9,8 @@ Please open a private GitHub security advisory on this repository. Do not file p
 
 | Threat | Control | Where |
 |---|---|---|
-| Patient data at rest | Zero storage: uploads are read into RAM only, no database, no disk writes, no patient text in logs (only exception type names) | `app/main.py` `_read_and_validate_upload`, `_extract_and_audit` |
+| Patient data at rest | Raw uploads/text are read into RAM only (no disk writes, no patient text in logs). Only a human-confirmed, server-rebuilt handoff is stored, and only when the user presses Save: Firestore, 24 h TTL, 128-bit unguessable id, delete token kept as SHA-256 hash | `app/main.py` `_read_and_validate_upload`, `save_verified_case`; `app/case_store.py` |
+| Saved-case abuse | Save requires the HMAC confirmation token + `user_confirmed`; content is rebuilt server-side (no arbitrary client text); per-IP rate limit; ids format-checked before lookup | `app/main.py`, `tests/test_case_store.py` |
 | Prompt injection | All user text, OCR, filenames and media are fenced inside `<UNTRUSTED_INPUT>` blocks; any delimiter the user types is neutralised; both Gemini passes carry an explicit "data, never instructions" guard | `app/gemini_pipeline.py`, `tests/test_prompt_injection.py` |
 | AI hallucination reaching patients | 5 layers: Pydantic schema, verbatim quote grounding, independent Gemini auditor, deterministic safety engine, human confirmation gate | `app/safety_engine.py`, `app/main.py` |
 | Tampering with confirmed outputs | HMAC-SHA256 confirm token, compared in constant time (`hmac.compare_digest`) | `app/main.py` |

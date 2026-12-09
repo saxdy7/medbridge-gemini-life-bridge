@@ -4,7 +4,8 @@
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%20%2B%20TypeScript%20%2B%20Tailwind-000000?logo=nextdotjs&logoColor=white)](#architecture--tech-stack)
 [![Gemini Flash](https://img.shields.io/badge/AI-Gemini%20Flash-8E75B2?logo=googlegemini&logoColor=white)](#5-layer-verification-architecture)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20Pydantic%20v2-009688?logo=fastapi&logoColor=white)](#api-endpoints)
-[![Zero-Storage Privacy](https://img.shields.io/badge/Privacy-Zero--Storage%20Stateless-2E7D32)](#security--zero-storage-privacy-architecture)
+[![Privacy by default](https://img.shields.io/badge/Privacy-Nothing%20stored%20unless%20you%20save-2E7D32)](#storage-opt-in-expiring-handoff-links-google-cloud-firestore)
+[![Storage](https://img.shields.io/badge/Storage-Google%20Cloud%20Firestore%20%2B%20TTL-FFA000)](#storage-opt-in-expiring-handoff-links-google-cloud-firestore)
 
 > **Live Cloud Run URL:** `https://medbridge-<project-hash>-el.a.run.app` *(update after running `./deploy/deploy_cloud_run.sh`)*
 
@@ -23,7 +24,7 @@ Built for the **PromptWars × Macbease Hackathon** (*"From Chaos to Action: The 
 | **Messy Multimodal Inputs** | Accepts images (JPEG/PNG/WEBP), PDFs, audio clips (WEBM/WAV/MP3/OGG/MP4), and free-form multilingual text in a single unified `POST /api/analyze` intake. |
 | **Gemini Flash Structured Output** | Uses `google-genai` SDK with `gemini-flash-latest` (configurable via `GEMINI_MODEL`, with automatic fallback) and strict `response_schema` JSON extraction, plus an independent second Gemini Flash Auditor pass. |
 | **Verification Before Action** | Enforces a **5-Layer Verification Pipeline** where downstream ER actions remain server-side `locked: true` until the user reviews, optionally edits, and confirms via an HMAC-SHA256 token. |
-| **Accessibility, Multilingual & Zero-Storage** | **Next.js (App Router, TypeScript, Tailwind CSS)** UI with full **9-language** localization (English, हिन्दी, తెలుగు, தமிழ், ಕನ್ನಡ, മലയാളം, मराठी, বাংলা, ગુજરાતી), WCAG AA contrast, 1-page `@media print`, one-click demo cases, and 100% stateless in-memory processing with zero disk/DB storage. |
+| **Accessibility, Multilingual & Privacy-first Storage** | **Next.js (App Router, TypeScript, Tailwind CSS)** UI with full **9-language** localization (English, हिन्दी, తెలుగు, தமிழ், ಕನ್ನಡ, മലയാളം, मराठी, বাংলা, ગુજરાતી), WCAG AA contrast, 1-page `@media print`, one-click demo cases, in-memory processing by default, and **opt-in, 24-hour handoff links stored in Google Cloud Firestore** (TTL auto-delete) so the ER team can open a verified case on another device. |
 | **Cloud Run + Secret Manager** | 2-stage `Dockerfile` (`node:20-alpine` static export → `python:3.12-slim` non-root `appuser` serving both API and Next.js bundle in a single container) + turnkey Cloud Shell (`sh`) and PowerShell (`ps1`) scripts wiring `GEMINI_API_KEY` from GCP Secret Manager. |
 
 ---
@@ -35,7 +36,7 @@ MedBridge deploys as a **single Google Cloud Run container** with zero CORS over
 - **Frontend (`frontend/`):** **Next.js (App Router + TypeScript + Tailwind CSS + `lucide-react`)**, statically exported (`output: 'export'`) into `frontend/out/` during Stage 1 of the Docker build (`node:20-alpine`).
 - **Backend (`app/`):** **FastAPI + Pydantic v2 + `google-genai` + `segno`** running on `python:3.12-slim` (Stage 2), serving the Next.js static bundle at `/` (and `/_next`) alongside the stateless `/api/*` verification endpoints.
 - **Clinical AI & Safety:** Dual-pass **Gemini Flash** (Structured Extractor + Independent Auditor) paired with a deterministic pure-Python Indian/global pharmacology & multilingual red-flag engine (`app/safety_engine.py`).
-- **Security & Ops:** Non-root container (`appuser`), GCP Secret Manager (`gemini-api-key:latest`), HMAC-SHA256 confirm tokens, CSP, per-IP rate limiting, and zero disk/database persistence.
+- **Security & Ops:** Non-root container (`appuser`), GCP Secret Manager (`gemini-api-key:latest`), HMAC-SHA256 confirm tokens, CSP, per-IP rate limiting, no raw-input persistence, and opt-in expiring Firestore handoff links.
 - **Efficiency:** One shared Gemini client (connection reuse), blocking SDK calls run via `asyncio.to_thread` so the server stays responsive, and a slim runtime image without test tooling.
 
 ---
@@ -81,15 +82,31 @@ MedBridge supports **9 languages** for UI labels, clinical alerts, SBAR handoffs
 
 ---
 
-## Security & Zero-Storage Privacy Architecture
+## Storage: Opt-in, Expiring Handoff Links (Google Cloud Firestore)
 
-- **Zero Disk & Zero Database Storage:** Uploaded images, PDFs, audio, and extracted patient records are processed strictly in RAM and discarded immediately after the response.
+A caregiver at home and the ER doctor are rarely on the same device, so a verified handoff has to travel. MedBridge solves this **without accounts and without keeping raw patient data**:
+
+| Data | Where it lives | How long |
+| --- | --- | --- |
+| Uploaded photos, PDFs, voice notes, raw messy text | RAM only, during the request | Discarded immediately after the response |
+| **Verified handoff** (SBAR, checklist, alerts, QR card) | **Google Cloud Firestore**, collection `handoff_cases`, only after the user presses **Save handoff link** | `expires_at` + Firestore **TTL policy** deletes it after **24 h** (`CASE_TTL_HOURS`) |
+| "Recent cases on this device" | Browser `localStorage`: link id + delete token only | Until expiry, **Forget**, or **Delete now** |
+
+- **Human-gated and server-built:** `POST /api/cases` takes the same signed, human-confirmed request as `/api/confirm` and **rebuilds the verified output on the server**, so a client can never store arbitrary text, and nothing is saved before the Layer-5 confirmation.
+- **Unguessable links, no login:** each case id is 128 random bits (`secrets.token_urlsafe(16)`); ids are format-checked before any lookup.
+- **Delete any time:** saving returns a one-time delete token; only its **SHA-256 hash** is stored and compared in constant time (`DELETE /api/cases/{id}` with `X-Delete-Token`).
+- **Expiry enforced twice:** reads reject expired cases even before Firestore's TTL sweep runs.
+- **Fallback:** without `CASE_STORE=firestore` (local runs, tests), a bounded in-memory store with the same API and expiry is used. `/health` reports which backend is live.
+
+## Security & Privacy Architecture
+
+- **No Raw Input Storage:** Uploaded images, PDFs, audio, and the raw messy text are processed strictly in RAM and discarded immediately after the response; only an explicitly saved, verified handoff is kept (see Storage above).
 - **Hardened HTTP Security Headers:** Middleware enforces a `Content-Security-Policy` (same-origin only, `object-src 'none'`, `frame-ancestors 'none'`), `Cache-Control: no-store` on `/api/*`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a `Permissions-Policy` that only allows the microphone.
-- **Rate Limiting:** `POST /api/analyze` and `/api/confirm` are limited per client IP (default 20/min, `RATE_LIMIT_PER_MINUTE`) with `429` + `Retry-After`, protecting the Gemini quota.
+- **Rate Limiting:** `POST /api/analyze`, `/api/confirm` and `/api/cases` are limited per client IP (default 20/min, `RATE_LIMIT_PER_MINUTE`) with `429` + `Retry-After`, protecting the Gemini quota.
 - **No Error Leakage:** Gemini failures return a generic message; server logs record only the exception type, never patient text.
-- **Strict CORS:** only the local Next.js dev origin, `GET/POST/OPTIONS`, `Content-Type` header.
+- **Strict CORS:** only the local Next.js dev origin, `GET/POST/DELETE/OPTIONS`, `Content-Type` and `X-Delete-Token` headers.
 - **Strict Upload Guardrails:** Enforces `<= 5 MB` per file, `<= 3` files per request, and strict MIME allowlisting (`JPEG`, `PNG`, `WEBP`, `PDF`, `WEBM`, `WAV`, `MP3`, `OGG`, `MP4`).
-- **Cryptographic Confirm Gate:** HMAC-SHA256 `confirmation_token` bound to `analysis_id` using an ephemeral in-memory secret (or `SESSION_SECRET` env var).
+- **Cryptographic Confirm Gate:** HMAC-SHA256 `confirmation_token` bound to `analysis_id` using `SESSION_SECRET` (stored in **Secret Manager** on Cloud Run so every instance shares it; an ephemeral random secret locally).
 - **No Hardcoded Secrets:** API keys are injected at runtime via environment variables locally or **Google Cloud Secret Manager** (`gemini-api-key:latest`) on Cloud Run.
 - **Resilient Gemini Calls:** 25 s timeout per request, then automatic fallback `gemini-flash-latest` → `gemini-flash-lite-latest` → `gemini-3.5-flash` (no sleeps, 40 s per-pass budget). If the auditor pass cannot run, Layer 3 reports `trust_score: 0` and demands manual verification — an audit that did not happen never looks trusted.
 - **Non-Root Container:** Docker image runs as unprivileged `appuser` on `python:3.12-slim`.
@@ -101,10 +118,13 @@ MedBridge supports **9 languages** for UI labels, clinical alerts, SBAR handoffs
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/` | Serves the MedBridge Next.js static export (`frontend/out/index.html`). |
-| `GET` | `/health` | Health check returning `{status, service, model, gemini_configured, stateless, languages}`. |
+| `GET` | `/health` | Health check returning `{status, service, model, gemini_configured, stateless, storage, storage_mode, languages}`. |
 | `GET` | `/api/demo-cases` | Returns the 3 built-in multilingual demo scenarios (`en_polypharmacy`, `hi_chest_pain`, `te_allergy_lab`). |
 | `POST` | `/api/analyze` | `multipart/form-data` (`text`, `language`, `demo_case_id`, `files`, `audio`). Runs Layers 1–4 and returns `locked: true`, `confirmation_token`, `extracted`, and `verification`. |
 | `POST` | `/api/confirm` | JSON (`analysis_id`, `confirmation_token`, `user_confirmed`, `language`, `extracted`). Validates token & confirmation, re-runs Layer 4 safety engine on edits, and unlocks `er_handoff_summary` (SBAR), `medication_allergy_checklist`, `red_flag_alerts`, and `qr_health_card` (`data:image/svg+xml;base64,...`). |
+| `POST` | `/api/cases` | Opt-in save: same body as `/api/confirm`; rebuilds the verified output server-side and stores it (Firestore) for 24 h. Returns `case_id`, one-time `delete_token`, `expires_at_utc`, `storage_backend`. |
+| `GET` | `/api/cases/{case_id}` | Opens a saved, unexpired handoff (`404` when unknown or expired). Shareable as `/?case=<id>`. |
+| `DELETE` | `/api/cases/{case_id}` | Deletes a saved handoff; requires header `X-Delete-Token`. |
 
 ---
 
@@ -155,10 +175,13 @@ chmod +x deploy/deploy_cloud_run.sh
 ```
 
 Both scripts automatically:
-1. Enable `run.googleapis.com`, `cloudbuild.googleapis.com`, `secretmanager.googleapis.com`, and `artifactregistry.googleapis.com`.
-2. Securely prompt for `GEMINI_API_KEY` (if not set in env) and store it in **Secret Manager** (`gemini-api-key`).
-3. Grant `roles/secretmanager.secretAccessor` to the Cloud Run runtime service account.
-4. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --session-affinity --set-env-vars="GEMINI_MODEL=gemini-flash-latest"`) and verify `/health`.
+1. Enable `run.googleapis.com`, `cloudbuild.googleapis.com`, `secretmanager.googleapis.com`, `artifactregistry.googleapis.com`, and `firestore.googleapis.com`.
+2. Create the **Firestore (Native mode)** database if missing and enable the **TTL policy** on `handoff_cases.expires_at`.
+3. Securely prompt for `GEMINI_API_KEY` (if not set in env) and store it in **Secret Manager** (`gemini-api-key`), plus a generated `medbridge-session-secret`.
+4. Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` and `roles/datastore.user`.
+5. Build & deploy from source (`--memory=512Mi --cpu=1 --max-instances=5 --session-affinity`, `CASE_STORE=firestore`, `CASE_TTL_HOURS=24`) and verify `/health`.
+
+**Google Cloud services used:** Gemini API (`google-genai`), Cloud Run, Cloud Build, Artifact Registry, Secret Manager, Cloud Firestore (with TTL).
 
 ---
 

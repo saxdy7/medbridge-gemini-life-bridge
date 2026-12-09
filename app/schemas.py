@@ -186,3 +186,21 @@ class ConfirmResponse(BaseModel):
     qr_health_card: QRHealthCard
     safety_recheck: SafetyEngineResult
     stateless_notice: str
+
+
+class SavedCaseResponse(BaseModel):
+    """Receipt for an opt-in saved handoff. The delete_token is shown once and never stored in plain text."""
+
+    case_id: str
+    delete_token: str
+    saved_at_utc: str
+    expires_at_utc: str
+    storage_backend: Literal["firestore", "memory"]
+
+
+class StoredCaseResponse(BaseModel):
+    case_id: str
+    saved_at_utc: str
+    expires_at_utc: str
+    storage_backend: Literal["firestore", "memory"]
+    result: ConfirmResponse

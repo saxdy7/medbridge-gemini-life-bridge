@@ -8,6 +8,7 @@ export interface HealthResponse {
   model: string;
   gemini_configured: boolean;
   stateless: boolean;
+  storage?: "firestore" | "memory";
   languages: SupportedLanguage[];
 }
 
@@ -169,4 +170,20 @@ export interface ConfirmResponse {
   qr_health_card: QRHealthCard;
   safety_recheck: SafetyEngineResult;
   stateless_notice: string;
+}
+
+export interface SavedCaseResponse {
+  case_id: string;
+  delete_token: string;
+  saved_at_utc: string;
+  expires_at_utc: string;
+  storage_backend: "firestore" | "memory";
+}
+
+export interface StoredCaseResponse {
+  case_id: string;
+  saved_at_utc: string;
+  expires_at_utc: string;
+  storage_backend: "firestore" | "memory";
+  result: ConfirmResponse;
 }

@@ -337,278 +337,280 @@ export function Step2Verify({
         </div>
       </div>
 
-      {/* Editable Medications & Allergies (items-start!) */}
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        {/* Medications */}
-        <div className="glass-card rounded-card p-5">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="font-heading text-base font-bold">{t("medicationsTitle")}</h3>
-            <button
-              type="button"
-              onClick={() =>
-                onExtractedChange({
-                  ...extracted,
-                  medications: [
-                    ...extracted.medications,
-                    {
-                      name: "",
-                      generic_name: "",
-                      dose: "",
-                      frequency: "",
-                      source_quote: "User-added during verification review",
-                    },
-                  ],
-                })
-              }
-              className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-black/15 bg-white/75 px-3 py-1 text-xs font-semibold hover:bg-black/5 dark:border-white/15 dark:bg-white/5 dark:hover:bg-white/10"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("addMedicationBtn")}
-            </button>
+      {/* Review cards: two independent stacking columns, so a short card never leaves a gap.
+          On mobile the columns dissolve (display: contents) and order-* keeps the reading order:
+          Medications, Allergies, Vitals, Symptoms & Conditions. */}
+      <div className="flex flex-col gap-4 md:grid md:grid-cols-2 md:items-start">
+        <div className="contents md:flex md:min-w-0 md:flex-col md:gap-4">
+          {/* Medications */}
+          <div className="glass-card rounded-card p-5 order-1 md:order-none">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="font-heading text-base font-bold">{t("medicationsTitle")}</h3>
+              <button
+                type="button"
+                onClick={() =>
+                  onExtractedChange({
+                    ...extracted,
+                    medications: [
+                      ...extracted.medications,
+                      {
+                        name: "",
+                        generic_name: "",
+                        dose: "",
+                        frequency: "",
+                        source_quote: "User-added during verification review",
+                      },
+                    ],
+                  })
+                }
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-black/15 bg-white/75 px-3 py-1 text-xs font-semibold hover:bg-black/5 dark:border-white/15 dark:bg-white/5 dark:hover:bg-white/10"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("addMedicationBtn")}
+              </button>
+            </div>
+
+            {extracted.medications.length === 0 ? (
+              <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {extracted.medications.map((med, idx) => (
+                  <div key={idx} className="surface-muted flex flex-col gap-2 rounded-xl p-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_auto]">
+                      <input
+                        type="text"
+                        value={med.name}
+                        placeholder={t("medNamePlaceholder")}
+                        aria-label={t("medNamePlaceholder")}
+                        onChange={(e) => {
+                          const next = [...extracted.medications];
+                          next[idx] = { ...med, name: e.target.value, generic_name: "" };
+                          onExtractedChange({ ...extracted, medications: next });
+                        }}
+                        className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
+                      />
+                      <input
+                        type="text"
+                        value={med.dose}
+                        placeholder={t("medDosePlaceholder")}
+                        aria-label={t("medDosePlaceholder")}
+                        onChange={(e) => {
+                          const next = [...extracted.medications];
+                          next[idx] = { ...med, dose: e.target.value };
+                          onExtractedChange({ ...extracted, medications: next });
+                        }}
+                        className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
+                      />
+                      <input
+                        type="text"
+                        value={med.frequency}
+                        placeholder={t("medFreqPlaceholder")}
+                        aria-label={t("medFreqPlaceholder")}
+                        onChange={(e) => {
+                          const next = [...extracted.medications];
+                          next[idx] = { ...med, frequency: e.target.value };
+                          onExtractedChange({ ...extracted, medications: next });
+                        }}
+                        className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`${t("removeItem")}: ${med.name || `#${idx + 1}`}`}
+                        title={`${t("removeItem")}: ${med.name || `#${idx + 1}`}`}
+                        onClick={() => {
+                          const next = extracted.medications.filter((_, i) => i !== idx);
+                          onExtractedChange({ ...extracted, medications: next });
+                        }}
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-black/10 px-2 text-xs text-neutral-600 hover:bg-red-50 hover:text-red-700 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-red-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <QuotePill
+                      quote={med.source_quote}
+                      label={t("sourceQuoteLabel")}
+                      ungroundedLabel={t("ungroundedBadge")}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {extracted.medications.length === 0 ? (
-            <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {extracted.medications.map((med, idx) => (
-                <div key={idx} className="surface-muted flex flex-col gap-2 rounded-xl p-3">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_auto]">
-                    <input
-                      type="text"
-                      value={med.name}
-                      placeholder={t("medNamePlaceholder")}
-                      aria-label={t("medNamePlaceholder")}
-                      onChange={(e) => {
-                        const next = [...extracted.medications];
-                        next[idx] = { ...med, name: e.target.value, generic_name: "" };
-                        onExtractedChange({ ...extracted, medications: next });
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
+          <div className="glass-card rounded-card p-5 order-3 md:order-none">
+            <h3 className="mb-3 font-heading text-base font-bold">{t("vitalsLabsTitle")}</h3>
+            {extracted.vitals_and_labs.length === 0 ? (
+              <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {extracted.vitals_and_labs.map((vt, i) => (
+                  <div key={i} className="surface-muted flex flex-col gap-1.5 rounded-xl p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-sm">
+                        {vt.name}: {vt.value} {vt.unit}
+                      </strong>
+                      {vt.flag && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${severityClasses(
+                            vt.flag,
+                          )}`}
+                        >
+                          {vt.flag}
+                        </span>
+                      )}
+                    </div>
+                    <QuotePill
+                      quote={vt.source_quote}
+                      label={t("sourceQuoteLabel")}
+                      ungroundedLabel={t("ungroundedBadge")}
                     />
-                    <input
-                      type="text"
-                      value={med.dose}
-                      placeholder={t("medDosePlaceholder")}
-                      aria-label={t("medDosePlaceholder")}
-                      onChange={(e) => {
-                        const next = [...extracted.medications];
-                        next[idx] = { ...med, dose: e.target.value };
-                        onExtractedChange({ ...extracted, medications: next });
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
-                    />
-                    <input
-                      type="text"
-                      value={med.frequency}
-                      placeholder={t("medFreqPlaceholder")}
-                      aria-label={t("medFreqPlaceholder")}
-                      onChange={(e) => {
-                        const next = [...extracted.medications];
-                        next[idx] = { ...med, frequency: e.target.value };
-                        onExtractedChange({ ...extracted, medications: next });
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
-                    />
-                    <button
-                      type="button"
-                      aria-label={`${t("removeItem")}: ${med.name || `#${idx + 1}`}`}
-                      title={`${t("removeItem")}: ${med.name || `#${idx + 1}`}`}
-                      onClick={() => {
-                        const next = extracted.medications.filter((_, i) => i !== idx);
-                        onExtractedChange({ ...extracted, medications: next });
-                      }}
-                      className="inline-flex h-8 items-center justify-center rounded-lg border border-black/10 px-2 text-xs text-neutral-600 hover:bg-red-50 hover:text-red-700 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-red-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </div>
-                  <QuotePill
-                    quote={med.source_quote}
-                    label={t("sourceQuoteLabel")}
-                    ungroundedLabel={t("ungroundedBadge")}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Allergies */}
-        <div className="glass-card rounded-card p-5">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="font-heading text-base font-bold">{t("allergiesTitle")}</h3>
-            <button
-              type="button"
-              onClick={() =>
-                onExtractedChange({
-                  ...extracted,
-                  allergies: [
-                    ...extracted.allergies,
-                    {
-                      substance: "",
-                      reaction: "",
-                      severity: "HIGH",
-                      source_quote: "User-added during verification review",
-                    },
-                  ],
-                })
-              }
-              className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-black/15 bg-white/75 px-3 py-1 text-xs font-semibold hover:bg-black/5 dark:border-white/15 dark:bg-white/5 dark:hover:bg-white/10"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("addAllergyBtn")}
-            </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {extracted.allergies.length === 0 ? (
-            <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {extracted.allergies.map((al, idx) => (
-                <div key={idx} className="surface-muted flex flex-col gap-2 rounded-xl p-3">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_auto]">
-                    <input
-                      type="text"
-                      value={al.substance}
-                      placeholder={t("allergyNamePlaceholder")}
-                      aria-label={t("allergyNamePlaceholder")}
-                      onChange={(e) => {
-                        const next = [...extracted.allergies];
-                        next[idx] = { ...al, substance: e.target.value };
-                        onExtractedChange({ ...extracted, allergies: next });
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
-                    />
-                    <input
-                      type="text"
-                      value={al.reaction}
-                      placeholder={t("allergyReactionPlaceholder")}
-                      aria-label={t("allergyReactionPlaceholder")}
-                      onChange={(e) => {
-                        const next = [...extracted.allergies];
-                        next[idx] = { ...al, reaction: e.target.value };
-                        onExtractedChange({ ...extracted, allergies: next });
-                      }}
-                      className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
-                    />
-                    <button
-                      type="button"
-                      aria-label={`${t("removeItem")}: ${al.substance || `#${idx + 1}`}`}
-                      title={`${t("removeItem")}: ${al.substance || `#${idx + 1}`}`}
-                      onClick={() => {
-                        const next = extracted.allergies.filter((_, i) => i !== idx);
-                        onExtractedChange({ ...extracted, allergies: next });
-                      }}
-                      className="inline-flex h-8 items-center justify-center rounded-lg border border-black/10 px-2 text-xs text-neutral-600 hover:bg-red-50 hover:text-red-700 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-red-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <QuotePill
-                    quote={al.source_quote}
-                    label={t("sourceQuoteLabel")}
-                    ungroundedLabel={t("ungroundedBadge")}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
         </div>
-      </div>
+        <div className="contents md:flex md:min-w-0 md:flex-col md:gap-4">
+          {/* Allergies */}
+          <div className="glass-card rounded-card p-5 order-2 md:order-none">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="font-heading text-base font-bold">{t("allergiesTitle")}</h3>
+              <button
+                type="button"
+                onClick={() =>
+                  onExtractedChange({
+                    ...extracted,
+                    allergies: [
+                      ...extracted.allergies,
+                      {
+                        substance: "",
+                        reaction: "",
+                        severity: "HIGH",
+                        source_quote: "User-added during verification review",
+                      },
+                    ],
+                  })
+                }
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-full border border-black/15 bg-white/75 px-3 py-1 text-xs font-semibold hover:bg-black/5 dark:border-white/15 dark:bg-white/5 dark:hover:bg-white/10"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("addAllergyBtn")}
+              </button>
+            </div>
 
-      {/* Vitals/Labs & Symptoms/Conditions (items-start so shorter Vitals card never stretches!) */}
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        <div className="glass-card rounded-card p-5">
-          <h3 className="mb-3 font-heading text-base font-bold">{t("vitalsLabsTitle")}</h3>
-          {extracted.vitals_and_labs.length === 0 ? (
-            <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {extracted.vitals_and_labs.map((vt, i) => (
-                <div key={i} className="surface-muted flex flex-col gap-1.5 rounded-xl p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="text-sm">
-                      {vt.name}: {vt.value} {vt.unit}
-                    </strong>
-                    {vt.flag && (
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${severityClasses(
-                          vt.flag,
-                        )}`}
+            {extracted.allergies.length === 0 ? (
+              <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {extracted.allergies.map((al, idx) => (
+                  <div key={idx} className="surface-muted flex flex-col gap-2 rounded-xl p-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_auto]">
+                      <input
+                        type="text"
+                        value={al.substance}
+                        placeholder={t("allergyNamePlaceholder")}
+                        aria-label={t("allergyNamePlaceholder")}
+                        onChange={(e) => {
+                          const next = [...extracted.allergies];
+                          next[idx] = { ...al, substance: e.target.value };
+                          onExtractedChange({ ...extracted, allergies: next });
+                        }}
+                        className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-white/15 dark:bg-neutral-950/60"
+                      />
+                      <input
+                        type="text"
+                        value={al.reaction}
+                        placeholder={t("allergyReactionPlaceholder")}
+                        aria-label={t("allergyReactionPlaceholder")}
+                        onChange={(e) => {
+                          const next = [...extracted.allergies];
+                          next[idx] = { ...al, reaction: e.target.value };
+                          onExtractedChange({ ...extracted, allergies: next });
+                        }}
+                        className="w-full min-w-0 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-xs dark:border-white/15 dark:bg-neutral-950/60"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`${t("removeItem")}: ${al.substance || `#${idx + 1}`}`}
+                        title={`${t("removeItem")}: ${al.substance || `#${idx + 1}`}`}
+                        onClick={() => {
+                          const next = extracted.allergies.filter((_, i) => i !== idx);
+                          onExtractedChange({ ...extracted, allergies: next });
+                        }}
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-black/10 px-2 text-xs text-neutral-600 hover:bg-red-50 hover:text-red-700 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-red-500/20"
                       >
-                        {vt.flag}
-                      </span>
-                    )}
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <QuotePill
+                      quote={al.source_quote}
+                      label={t("sourceQuoteLabel")}
+                      ungroundedLabel={t("ungroundedBadge")}
+                    />
                   </div>
-                  <QuotePill
-                    quote={vt.source_quote}
-                    label={t("sourceQuoteLabel")}
-                    ungroundedLabel={t("ungroundedBadge")}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="glass-card rounded-card p-5 order-4 md:order-none">
+            <h3 className="mb-3 font-heading text-base font-bold">{t("symptomsTitle")}</h3>
+            {extracted.symptoms.length === 0 ? (
+              <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {extracted.symptoms.map((s, i) => (
+                  <div key={i} className="surface-muted flex flex-col gap-1.5 rounded-xl p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-sm">
+                        {s.description}
+                        {s.onset ? ` (${s.onset})` : ""}
+                      </strong>
+                      {s.severity && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${severityClasses(
+                            s.severity,
+                          )}`}
+                        >
+                          {s.severity}
+                        </span>
+                      )}
+                    </div>
+                    <QuotePill
+                      quote={s.source_quote}
+                      label={t("sourceQuoteLabel")}
+                      ungroundedLabel={t("ungroundedBadge")}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
 
-        <div className="glass-card rounded-card p-5">
-          <h3 className="mb-3 font-heading text-base font-bold">{t("symptomsTitle")}</h3>
-          {extracted.symptoms.length === 0 ? (
-            <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {extracted.symptoms.map((s, i) => (
-                <div key={i} className="surface-muted flex flex-col gap-1.5 rounded-xl p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="text-sm">
-                      {s.description}
-                      {s.onset ? ` (${s.onset})` : ""}
-                    </strong>
-                    {s.severity && (
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${severityClasses(
-                          s.severity,
-                        )}`}
-                      >
-                        {s.severity}
-                      </span>
-                    )}
+            <h3 className="mt-5 mb-3 font-heading text-base font-bold">{t("conditionsTitle")}</h3>
+            {extracted.conditions.length === 0 ? (
+              <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {extracted.conditions.map((c, i) => (
+                  <div key={i} className="surface-muted flex flex-col gap-1.5 rounded-xl p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-sm">{c.name}</strong>
+                      {c.status && (
+                        <span className="rounded-full border border-black/10 bg-black/5 px-2 py-0.5 text-[10px] font-bold uppercase dark:border-white/10 dark:bg-white/10">
+                          {c.status}
+                        </span>
+                      )}
+                    </div>
+                    <QuotePill
+                      quote={c.source_quote}
+                      label={t("sourceQuoteLabel")}
+                      ungroundedLabel={t("ungroundedBadge")}
+                    />
                   </div>
-                  <QuotePill
-                    quote={s.source_quote}
-                    label={t("sourceQuoteLabel")}
-                    ungroundedLabel={t("ungroundedBadge")}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          <h3 className="mt-5 mb-3 font-heading text-base font-bold">{t("conditionsTitle")}</h3>
-          {extracted.conditions.length === 0 ? (
-            <p className="text-xs text-neutral-500">{t("noneExtracted")}</p>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {extracted.conditions.map((c, i) => (
-                <div key={i} className="surface-muted flex flex-col gap-1.5 rounded-xl p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="text-sm">{c.name}</strong>
-                    {c.status && (
-                      <span className="rounded-full border border-black/10 bg-black/5 px-2 py-0.5 text-[10px] font-bold uppercase dark:border-white/10 dark:bg-white/10">
-                        {c.status}
-                      </span>
-                    )}
-                  </div>
-                  <QuotePill
-                    quote={c.source_quote}
-                    label={t("sourceQuoteLabel")}
-                    ungroundedLabel={t("ungroundedBadge")}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
