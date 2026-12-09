@@ -1,11 +1,16 @@
+# Single-branch repository: version-update PRs are paused (limit 0) so no extra branches are created.
+# Dependabot security alerts still report vulnerable dependencies; CI also runs pip-audit and npm audit.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
