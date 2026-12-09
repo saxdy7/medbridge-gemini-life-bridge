@@ -8,15 +8,20 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from functools import lru_cache
 from typing import List, Tuple
 
+import httpx
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.schemas import AuditorResult, ExtractedMedicalData, SupportedLanguage
 
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_TIMEOUT_MS = 30000
+TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
 LANGUAGE_NAMES = {
     "en": "English",
@@ -27,8 +32,67 @@ LANGUAGE_NAMES = {
 
 @lru_cache(maxsize=1)
 def get_gemini_client(api_key: str) -> genai.Client:
-    """Return one shared Gemini client per API key (reuses its HTTP connection pool across requests)."""
-    return genai.Client(api_key=api_key)
+    """Return one shared Gemini client per API key with a strict 30s per-request timeout."""
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+    )
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    """Identify transient upstream errors (503/500/429/timeouts) eligible for retry & fallback."""
+    if isinstance(exc, (TimeoutError, ConnectionError, httpx.TimeoutException)):
+        return True
+    if isinstance(exc, genai_errors.ServerError):
+        return True
+    if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) in TRANSIENT_STATUS_CODES:
+        return True
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("503", "429", "unavailable", "resource_exhausted", "timed out", "timeout"))
+
+
+def _get_fallback_model(primary_model: str) -> str:
+    if primary_model == "gemini-flash-latest":
+        return "gemini-2.5-flash"
+    if primary_model != "gemini-2.0-flash":
+        return "gemini-2.0-flash"
+    return "gemini-2.5-flash"
+
+
+def _generate_with_resilience(
+    client: genai.Client,
+    primary_model: str,
+    contents: List[object],
+    config: types.GenerateContentConfig,
+):
+    """Call Gemini with 1 transient retry (1.5s backoff) and an automatic fallback model."""
+    try:
+        return client.models.generate_content(
+            model=primary_model,
+            contents=contents,
+            config=config,
+        )
+    except Exception as first_exc:
+        if not _is_transient_error(first_exc):
+            raise
+
+    time.sleep(1.5)
+    try:
+        return client.models.generate_content(
+            model=primary_model,
+            contents=contents,
+            config=config,
+        )
+    except Exception as retry_exc:
+        if not _is_transient_error(retry_exc):
+            raise
+
+    fallback_model = _get_fallback_model(primary_model)
+    return client.models.generate_content(
+        model=fallback_model,
+        contents=contents,
+        config=config,
+    )
 
 
 def get_gemini_model() -> str:
@@ -107,8 +171,9 @@ def run_gemini_extraction_and_audit(
         *input_parts,
     ]
 
-    pass1_resp = client.models.generate_content(
-        model=model,
+    pass1_resp = _generate_with_resilience(
+        client=client,
+        primary_model=model,
         contents=pass1_contents,
         config=types.GenerateContentConfig(
             system_instruction=pass1_system,
@@ -142,20 +207,37 @@ def run_gemini_extraction_and_audit(
         f"PASS-1 EXTRACTED JSON TO AUDIT:\n{extracted.model_dump_json(indent=2)}",
     ]
 
-    pass2_resp = client.models.generate_content(
-        model=model,
-        contents=pass2_contents,
-        config=types.GenerateContentConfig(
-            system_instruction=pass2_system,
-            temperature=0.0,
-            response_mime_type="application/json",
-            response_schema=AuditorResult,
-        ),
-    )
-
-    if getattr(pass2_resp, "parsed", None) is not None and isinstance(pass2_resp.parsed, AuditorResult):
-        auditor = pass2_resp.parsed
-    else:
-        auditor = AuditorResult.model_validate_json(pass2_resp.text)
+    try:
+        pass2_resp = _generate_with_resilience(
+            client=client,
+            primary_model=model,
+            contents=pass2_contents,
+            config=types.GenerateContentConfig(
+                system_instruction=pass2_system,
+                temperature=0.0,
+                response_mime_type="application/json",
+                response_schema=AuditorResult,
+            ),
+        )
+        if getattr(pass2_resp, "parsed", None) is not None and isinstance(pass2_resp.parsed, AuditorResult):
+            auditor = pass2_resp.parsed
+        else:
+            auditor = AuditorResult.model_validate_json(pass2_resp.text)
+    except Exception as exc:
+        if not _is_transient_error(exc):
+            raise
+        auditor = AuditorResult(
+            passed=False,
+            trust_score=70,
+            summary=(
+                "Independent Gemini auditor temporarily unavailable (upstream 503); "
+                "Layer 1 schema, Layer 2 source-quote grounding, and Layer 4 deterministic clinical rules completed. "
+                "Please carefully verify every quote before confirming."
+            ),
+            discrepancies=[],
+            missing_critical_info=[
+                "Second-pass AI audit skipped due to transient API load — manual verification required"
+            ],
+        )
 
     return extracted, auditor

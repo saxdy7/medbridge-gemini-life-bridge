@@ -179,6 +179,96 @@ class TestMockedGeminiTwoPassPipeline:
         assert len(l3["discrepancies"]) == 1
         assert "HallucinatedInsulin" in l3["discrepancies"][0]
 
+    def test_pass2_transient_503_degrades_gracefully_without_502(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_API_KEY", "test-mock-key-degrade")
+        monkeypatch.setenv("GEMINI_MODEL", "gemini-flash-latest")
+
+        mock_pass1 = ExtractedMedicalData(
+            patient_name="Kiran Patel",
+            age_sex="70M",
+            chief_complaint="Taking blood thinners together",
+            chief_complaint_quote="Warf 5mg and Ecosprin 75mg",
+            medications=[
+                MedicationItem(name="Warf 5mg", generic_name="warfarin", source_quote="Warf 5mg"),
+                MedicationItem(name="Ecosprin 75mg", generic_name="aspirin", source_quote="Ecosprin 75mg"),
+            ],
+        )
+
+        fake_client = MagicMock()
+        fake_client.models.generate_content.side_effect = [
+            SimpleNamespace(parsed=mock_pass1, text=mock_pass1.model_dump_json()),
+            RuntimeError("503 Service Unavailable"),
+            RuntimeError("503 Service Unavailable"),
+            RuntimeError("503 Service Unavailable"),
+        ]
+
+        with (
+            patch("app.gemini_pipeline.get_gemini_client", return_value=fake_client),
+            patch("app.gemini_pipeline.time.sleep", return_value=None),
+        ):
+            res = client.post(
+                "/api/analyze",
+                data={"text": "Kiran Patel 70M taking Warf 5mg and Ecosprin 75mg", "language": "en"},
+            )
+
+        assert res.status_code == 200
+        body = res.json()
+        assert body["mode"] == "gemini_live"
+        assert body["verification"]["layer4_safety_engine"]["triage_level"] == "RED_IMMEDIATE"
+        l3 = body["verification"]["layer3_gemini_auditor"]
+        assert l3["passed"] is False
+        assert l3["trust_score"] == 70
+        assert "temporarily unavailable" in l3["summary"].lower()
+        assert any("manual verification required" in m.lower() for m in l3["missing_critical_info"])
+        # Pass 1 (1 call) + Pass 2 (primary + retry + fallback = 3 calls)
+        assert fake_client.models.generate_content.call_count == 4
+
+    def test_transient_503_retries_and_falls_back_to_secondary_model(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_API_KEY", "test-mock-key-fallback")
+        monkeypatch.setenv("GEMINI_MODEL", "gemini-flash-latest")
+
+        mock_pass1 = ExtractedMedicalData(
+            patient_name="Meena Iyer",
+            age_sex="55F",
+            medications=[MedicationItem(name="Crocin 500mg", generic_name="paracetamol", source_quote="Crocin 500mg")],
+        )
+        mock_pass2 = AuditorResult(
+            passed=True,
+            trust_score=95,
+            summary="Verified cleanly on fallback model.",
+            discrepancies=[],
+            missing_critical_info=[],
+        )
+
+        fake_client = MagicMock()
+        fake_client.models.generate_content.side_effect = [
+            RuntimeError("503 Service Unavailable"),
+            RuntimeError("503 Service Unavailable"),
+            SimpleNamespace(parsed=mock_pass1, text=mock_pass1.model_dump_json()),
+            SimpleNamespace(parsed=mock_pass2, text=mock_pass2.model_dump_json()),
+        ]
+
+        with (
+            patch("app.gemini_pipeline.get_gemini_client", return_value=fake_client),
+            patch("app.gemini_pipeline.time.sleep", return_value=None),
+        ):
+            res = client.post(
+                "/api/analyze",
+                data={"text": "Meena Iyer 55F taking Crocin 500mg", "language": "en"},
+            )
+
+        assert res.status_code == 200
+        body = res.json()
+        assert body["verification"]["layer3_gemini_auditor"]["trust_score"] == 95
+        # 3rd call (Pass 1 fallback) should have used gemini-2.5-flash
+        called_models = [c.kwargs["model"] for c in fake_client.models.generate_content.call_args_list]
+        assert called_models == [
+            "gemini-flash-latest",
+            "gemini-flash-latest",
+            "gemini-2.5-flash",
+            "gemini-flash-latest",
+        ]
+
 
 class TestLayer5ConfirmGateAndOutputs:
     def _analyze_demo(self, monkeypatch, demo_id: str = "en_polypharmacy", lang: str = "en"):
