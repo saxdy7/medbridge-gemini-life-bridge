@@ -11,6 +11,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Call gcloud.cmd directly: in Windows PowerShell 5.1 the gcloud.ps1 shim turns gcloud's normal
+# stderr progress messages into terminating errors under ErrorActionPreference = Stop.
+$GcloudCmd = Get-Command gcloud.cmd -ErrorAction SilentlyContinue
+if ($GcloudCmd) { function gcloud { & $GcloudCmd.Source @args } }
 
 $ServiceName = "medbridge"
 $SecretName = "gemini-api-key"

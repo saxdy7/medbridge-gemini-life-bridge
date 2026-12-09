@@ -161,6 +161,15 @@ Open **http://localhost:8080** in your browser.
 
 ---
 
+## Deploy to Render (live demo)
+
+The repo ships a [`render.yaml`](render.yaml) Blueprint (Docker, `/health` check, generated `SESSION_SECRET`):
+
+1. Open https://dashboard.render.com/blueprint/new?repo=https://github.com/saxdy7/medbridge-gemini-life-bridge
+2. Enter `GEMINI_API_KEY` when prompted and click **Apply**.
+
+On Render, saved handoff links use the in-memory store (they reset when the free instance restarts); on Cloud Run they use Firestore.
+
 ## Deploy to Google Cloud Run (with Secret Manager)
 
 ### Option A — Google Cloud Shell / Linux / macOS

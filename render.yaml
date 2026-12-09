@@ -1,0 +1,22 @@
+# Render Blueprint: one Docker web service (FastAPI API + Next.js static UI).
+# Deploy: https://dashboard.render.com/blueprint/new?repo=https://github.com/saxdy7/medbridge-gemini-life-bridge
+services:
+  - type: web
+    name: medbridge
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false # entered once in the Render dashboard, never committed
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: SESSION_SECRET
+        generateValue: true # stable HMAC secret for confirmation tokens
+      - key: CASE_STORE
+        value: memory # opt-in saved handoffs; set to "firestore" on Google Cloud Run
+      - key: CASE_TTL_HOURS
+        value: "24"
