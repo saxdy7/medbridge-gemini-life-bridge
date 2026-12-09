@@ -36,7 +36,7 @@ jobs:
         run: pip-audit -r requirements.txt --strict
 
   frontend:
-    name: Frontend · type-check, build, audit
+    name: Frontend · type-check, lint, tests, build, audit
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,6 +53,8 @@ jobs:
         run: npx tsc --noEmit
       - name: ESLint (Next.js core-web-vitals, TypeScript, jsx-a11y)
         run: npm run lint
+      - name: Unit tests (Vitest)
+        run: npm test
       - name: Static export build
         run: npm run build
       - name: npm audit (production deps)

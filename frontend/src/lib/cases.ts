@@ -2,9 +2,10 @@
  * Opt-in saved handoffs.
  *
  * The server keeps a verified handoff for a limited time behind an unguessable link
- * (Firestore on Cloud Run). This browser keeps only a short list of those links plus their
+ * (Google Cloud Firestore). This browser keeps only a short list of those links plus their
  * delete tokens, so the user can reopen or delete a case without any account.
  */
+import { errorDetail, type ConfirmRequest } from "./api";
 import { getApiBase } from "./i18n";
 import type { SavedCaseResponse, StoredCaseResponse, TriageLevel } from "./types";
 
@@ -67,12 +68,7 @@ export function forgetCase(caseId: string): RecentCase[] {
   return next;
 }
 
-async function errorDetail(res: Response): Promise<string> {
-  const body = await res.json().catch(() => ({}));
-  return (body as { detail?: string }).detail || `HTTP ${res.status}`;
-}
-
-export async function saveCase(confirmBody: unknown): Promise<SavedCaseResponse> {
+export async function saveCase(confirmBody: ConfirmRequest): Promise<SavedCaseResponse> {
   const res = await fetch(`${getApiBase()}/api/cases`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

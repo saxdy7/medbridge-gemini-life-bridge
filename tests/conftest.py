@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
+
+# Tests never touch real cloud storage, even when a developer's .env enables Firestore.
+# Set before the app is imported: real environment variables take precedence over .env.
+os.environ["CASE_STORE"] = "memory"
+os.environ.pop("FIRESTORE_CREDENTIALS_JSON", None)
 
 from app.gemini_pipeline import get_gemini_client
 from app.main import rate_limiter

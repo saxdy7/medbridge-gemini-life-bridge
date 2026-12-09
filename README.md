@@ -210,23 +210,28 @@ Both scripts automatically:
 
 | Area | Evidence |
 |---|---|
-| CI | `.github/workflows/ci.yml` — ruff lint + format, pytest with **≥85% branch coverage gate**, `pip-audit`, `tsc --noEmit`, `next build`, `npm audit`, Docker build |
+| CI | `.github/workflows/ci.yml` — ruff lint + format, **mypy --strict**, pytest with **≥85% branch coverage gate**, `pip-audit`, `tsc --noEmit`, ESLint (`--max-warnings 0`), **Vitest** unit tests, `next build`, `npm audit`, Docker build |
 | Security scanning | `.github/workflows/codeql.yml` (Python + TypeScript, `security-extended`), Dependabot for pip / npm / Actions |
 | Docs | [SECURITY.md](SECURITY.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md) · [TESTING.md](TESTING.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Lint config | `pyproject.toml` (ruff: bandit `S`, complexity ≤ 12, pylint, bugbear), `.editorconfig` |
+| Lint config | `pyproject.toml` (ruff: bandit `S`, complexity ≤ 12, pylint, bugbear, pydocstyle, annotations; mypy strict), `frontend/eslint.config.mjs`, `.editorconfig` |
+| Code layout | Backend: one concern per module (`config`, `security`, `uploads`, `handoff`, `routes/cases`, `case_store`, `gemini_pipeline`, `grounding`, `drug_catalog`, `vitals`, `safety_engine`). Frontend: page state in `app/page.tsx`, behaviour in hooks (`hooks/useVoiceRecorder`, `useAttachments`, `useBackendStatus`, `useSavedCase`), pure logic in `lib/` (`intake`, `verification`, `api`, `cases`), and small presentational components (`components/verify/*`). |
 
-## Running Tests (`pytest`)
+## Running Tests (`pytest` + Vitest)
 
 The full test suite runs deterministically with zero external network calls or live API keys required:
 
 ```bash
-pytest -v
+pytest -v                        # 155 backend tests, ≥85% branch coverage
+cd frontend && npm test          # 30 Vitest unit tests for the frontend logic
 ```
 
 Coverage includes:
 - `tests/test_safety_engine.py`: Indian brand normalization, drug-drug interactions, allergy cross-reactivity, and English/Hindi/Telugu red-flag detection.
 - `tests/test_api_and_pipeline.py`: All endpoints, mocked Gemini Pass 1 + Pass 2 auditor hallucination detection, HMAC confirm gate enforcement, user-edit safety recheck, and SVG QR card generation.
 - `tests/test_security_and_hygiene.py`: CSP and security headers, CORS, rate limiting, no error leakage, 5 MB file limit & MIME rejection, zero-disk-write verification, and secret hygiene.
+- `tests/test_case_store.py`: opt-in saved handoffs (memory + Firestore stores, expiry, delete tokens, service-account credentials).
+- `tests/test_modules.py`: unit tests for the helper modules (language normalisation, rate limiter, HMAC tokens, upload validation, Cloud Logging formatter).
+- `frontend/src/lib/__tests__/*.test.ts`: upload validation, request building, the verification matrix, saved-link storage and API error handling.
 
 ---
 

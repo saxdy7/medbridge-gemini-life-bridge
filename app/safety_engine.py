@@ -1,11 +1,13 @@
-"""Layer 2 (Source-Quote Grounding) & Layer 4 (Deterministic Clinical Safety Engine).
+"""Layer 4: the deterministic clinical safety engine (pure Python, no LLM).
 
-Pure-Python, zero-LLM, deterministic clinical verification rules:
-- Indian + global brand-to-generic drug normalizer
-- Drug-drug interaction & duplicate therapy detector
-- Allergy cross-reactivity checker
-- Renal contraindication checker (e.g. Metformin + elevated creatinine)
-- Multilingual (English, Hindi/Hinglish, Telugu/transliterated) red-flag symptom & vital detector
+- Drug-drug interaction and duplicate-therapy rules
+- Allergy cross-reactivity checks
+- Renal contraindications (e.g. metformin with raised creatinine)
+- Multilingual (English, Hindi/Hinglish, Telugu) red-flag symptom and vital-sign detection
+
+Supporting pieces live in their own modules: the brand-to-generic catalogue (app.drug_catalog),
+Layer 2 quote grounding (app.grounding) and vital-sign parsers (app.vitals). They are re-exported
+here so existing imports keep working.
 """
 
 from __future__ import annotations
@@ -14,321 +16,30 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app.drug_catalog import (
+    ACEI_ARB,
+    ANTICOAGULANTS,
+    DIURETICS,
+    NITRATES,
+    NSAIDS,
+    OMEPRAZOLE_CLASS,
+    PDE5_INHIBITORS,
+    PENICILLINS,
+    SSRIS,
+    SULFONAMIDES,
+    normalize_medication_name,
+)
+from app.grounding import quote_appears_in_source, verify_quote_grounding
 from app.locales import ALERT_TEXT
 from app.schemas import (
     ClinicalAlert,
     ExtractedMedicalData,
     NormalizedMedicationInfo,
-    QuoteGroundingResult,
     SafetyEngineResult,
     SupportedLanguage,
     TriageLevel,
 )
-
-# Brand / alias -> (list of generic active ingredients, drug class)
-BRAND_TO_GENERICS: dict[str, tuple[list[str], str]] = {
-    # Antiplatelets / Anticoagulants
-    "ecosprin": (["aspirin"], "antiplatelet_nsaid"),
-    "disprin": (["aspirin"], "antiplatelet_nsaid"),
-    "loprin": (["aspirin"], "antiplatelet_nsaid"),
-    "aspirin": (["aspirin"], "antiplatelet_nsaid"),
-    "acetylsalicylic acid": (["aspirin"], "antiplatelet_nsaid"),
-    "clopilet": (["clopidogrel"], "antiplatelet"),
-    "plavix": (["clopidogrel"], "antiplatelet"),
-    "deplatt": (["clopidogrel"], "antiplatelet"),
-    "clopidogrel": (["clopidogrel"], "antiplatelet"),
-    "warf": (["warfarin"], "anticoagulant"),
-    "warfarin": (["warfarin"], "anticoagulant"),
-    "coumadin": (["warfarin"], "anticoagulant"),
-    "acitrom": (["acenocoumarol"], "anticoagulant"),
-    "acenocoumarol": (["acenocoumarol"], "anticoagulant"),
-    # Analgesics / NSAIDs
-    "crocin": (["paracetamol"], "analgesic"),
-    "dolo": (["paracetamol"], "analgesic"),
-    "calpol": (["paracetamol"], "analgesic"),
-    "tylenol": (["paracetamol"], "analgesic"),
-    "paracetamol": (["paracetamol"], "analgesic"),
-    "acetaminophen": (["paracetamol"], "analgesic"),
-    "brufen": (["ibuprofen"], "nsaid"),
-    "advil": (["ibuprofen"], "nsaid"),
-    "motrin": (["ibuprofen"], "nsaid"),
-    "ibuprofen": (["ibuprofen"], "nsaid"),
-    "combiflam": (["ibuprofen", "paracetamol"], "nsaid"),
-    "voveran": (["diclofenac"], "nsaid"),
-    "voltaren": (["diclofenac"], "nsaid"),
-    "diclofenac": (["diclofenac"], "nsaid"),
-    "naprosyn": (["naproxen"], "nsaid"),
-    "naproxen": (["naproxen"], "nsaid"),
-    "zerodol": (["aceclofenac"], "nsaid"),
-    "aceclofenac": (["aceclofenac"], "nsaid"),
-    "celebrex": (["celecoxib"], "nsaid_sulfa"),
-    "celecoxib": (["celecoxib"], "nsaid_sulfa"),
-    "ketorol": (["ketorolac"], "nsaid"),
-    "ketorolac": (["ketorolac"], "nsaid"),
-    # Antibiotics
-    "augmentin": (["amoxicillin"], "penicillin"),
-    "mox": (["amoxicillin"], "penicillin"),
-    "amoxil": (["amoxicillin"], "penicillin"),
-    "clavam": (["amoxicillin"], "penicillin"),
-    "amoxicillin": (["amoxicillin"], "penicillin"),
-    "ampicillin": (["ampicillin"], "penicillin"),
-    "penicillin": (["penicillin"], "penicillin"),
-    "septran": (["sulfamethoxazole"], "sulfonamide"),
-    "bactrim": (["sulfamethoxazole"], "sulfonamide"),
-    "cotrimoxazole": (["sulfamethoxazole"], "sulfonamide"),
-    "sulfamethoxazole": (["sulfamethoxazole"], "sulfonamide"),
-    "sulfasalazine": (["sulfasalazine"], "sulfonamide"),
-    # Diabetes
-    "glycomet": (["metformin"], "biguanide"),
-    "glucophage": (["metformin"], "biguanide"),
-    "cetapin": (["metformin"], "biguanide"),
-    "metformin": (["metformin"], "biguanide"),
-    # GI / PPIs
-    "pantocid": (["pantoprazole"], "ppi"),
-    "pan": (["pantoprazole"], "ppi"),
-    "pantoprazole": (["pantoprazole"], "ppi"),
-    "omez": (["omeprazole"], "ppi"),
-    "prilosec": (["omeprazole"], "ppi"),
-    "omeprazole": (["omeprazole"], "ppi"),
-    "nexium": (["esomeprazole"], "ppi"),
-    "esomeprazole": (["esomeprazole"], "ppi"),
-    # Cardiovascular / Nitrates / PDE5i / Statins / Antihypertensives / Diuretics
-    "atorva": (["atorvastatin"], "statin"),
-    "lipitor": (["atorvastatin"], "statin"),
-    "atorvastatin": (["atorvastatin"], "statin"),
-    "telma": (["telmisartan"], "arb"),
-    "telmisartan": (["telmisartan"], "arb"),
-    "losar": (["losartan"], "arb"),
-    "losartan": (["losartan"], "arb"),
-    "cardace": (["ramipril"], "acei"),
-    "ramipril": (["ramipril"], "acei"),
-    "enalapril": (["enalapril"], "acei"),
-    "lisinopril": (["lisinopril"], "acei"),
-    "lasix": (["furosemide"], "diuretic"),
-    "furosemide": (["furosemide"], "diuretic"),
-    "hydrochlorothiazide": (["hydrochlorothiazide"], "diuretic"),
-    "hctz": (["hydrochlorothiazide"], "diuretic"),
-    "sorbitrate": (["nitroglycerin"], "nitrate"),
-    "nitro": (["nitroglycerin"], "nitrate"),
-    "nitroglycerin": (["nitroglycerin"], "nitrate"),
-    "nitrocontin": (["nitroglycerin"], "nitrate"),
-    "isosorbide": (["isosorbide"], "nitrate"),
-    "monotrate": (["isosorbide"], "nitrate"),
-    "viagra": (["sildenafil"], "pde5i"),
-    "suhagra": (["sildenafil"], "pde5i"),
-    "manforce": (["sildenafil"], "pde5i"),
-    "sildenafil": (["sildenafil"], "pde5i"),
-    "cialis": (["tadalafil"], "pde5i"),
-    "tadalafil": (["tadalafil"], "pde5i"),
-    # CNS / Opioids / SSRIs
-    "tramadol": (["tramadol"], "opioid_serotonergic"),
-    "ultracet": (["tramadol", "paracetamol"], "opioid_serotonergic"),
-    "zoloft": (["sertraline"], "ssri"),
-    "sertraline": (["sertraline"], "ssri"),
-    "prozac": (["fluoxetine"], "ssri"),
-    "fluoxetine": (["fluoxetine"], "ssri"),
-    "nexito": (["escitalopram"], "ssri"),
-    "cipralex": (["escitalopram"], "ssri"),
-    "escitalopram": (["escitalopram"], "ssri"),
-    "paroxetine": (["paroxetine"], "ssri"),
-}
-
-ANTICOAGULANTS = {"warfarin", "acenocoumarol"}
-NSAIDS = {"ibuprofen", "diclofenac", "naproxen", "aceclofenac", "celecoxib", "ketorolac"}
-NITRATES = {"nitroglycerin", "isosorbide"}
-PDE5_INHIBITORS = {"sildenafil", "tadalafil"}
-OMEPRAZOLE_CLASS = {"omeprazole", "esomeprazole"}
-ACEI_ARB = {"telmisartan", "losartan", "ramipril", "enalapril", "lisinopril"}
-DIURETICS = {"furosemide", "hydrochlorothiazide"}
-SSRIS = {"sertraline", "fluoxetine", "escitalopram", "paroxetine"}
-PENICILLINS = {"penicillin", "amoxicillin", "ampicillin"}
-SULFONAMIDES = {"sulfamethoxazole", "celecoxib", "sulfasalazine"}
-
-
-_BRANDS_BY_LENGTH = sorted(BRAND_TO_GENERICS.items(), key=lambda kv: -len(kv[0]))
-
-
-def _lookup_brand(cleaned: str) -> list[tuple[list[str], str]]:
-    """Match a cleaned medication string to brand entries: exact, then per-token, then longest substring."""
-    if cleaned in BRAND_TO_GENERICS:
-        return [BRAND_TO_GENERICS[cleaned]]
-    token_hits = [BRAND_TO_GENERICS[tok] for tok in cleaned.split() if tok in BRAND_TO_GENERICS]
-    if token_hits:
-        return token_hits
-    # Longest keys first to avoid partial collisions like 'pan' in 'pantoprazole'
-    for key, entry in _BRANDS_BY_LENGTH:
-        if len(key) >= 4 and key in cleaned:
-            return [entry]
-    return []
-
-
-def normalize_medication_name(raw_name: str, existing_generic: str = "") -> tuple[list[str], str]:
-    """Normalize a brand or generic medication string into generic active ingredient(s) and drug class."""
-    found_generics: list[str] = []
-    found_class = ""
-    for text in (raw_name or "", existing_generic or ""):
-        cleaned = re.sub(r"[^a-zA-Z\s]", " ", text.lower()).strip()
-        if not cleaned:
-            continue
-        for gens, dclass in _lookup_brand(cleaned):
-            found_generics.extend(g for g in gens if g not in found_generics)
-            found_class = found_class or dclass
-
-    if not found_generics:
-        found_generics = [(existing_generic or raw_name or "unknown").strip().lower()]
-    return found_generics, found_class
-
-
-_PLACEHOLDER_QUOTES = {"n/a", "none", "unknown", "null", "-"}
-_QUOTE_TOKEN_OVERLAP_THRESHOLD = 0.8
-
-
-def _normalize_for_matching(text: str) -> str:
-    """Lowercase, drop punctuation and collapse whitespace (Unicode-aware, so Hindi/Telugu work)."""
-    cleaned = re.sub(r"[^\w\s]", " ", (text or "").lower())
-    return " ".join(cleaned.split())
-
-
-def quote_appears_in_source(quote: str, source_text: str) -> bool:
-    """Return whether the quote occurs in the source, allowing minor punctuation/spacing differences.
-
-    Exact normalized substring match first; otherwise at least 80% of the quote's words
-    must appear in the source (tolerates small transcription differences by Gemini).
-    """
-    q = _normalize_for_matching(quote)
-    src = _normalize_for_matching(source_text)
-    if not q or not src:
-        return False
-    if q in src:
-        return True
-    quote_tokens = q.split()
-    source_tokens = set(src.split())
-    matched = sum(1 for tok in quote_tokens if tok in source_tokens)
-    return matched / len(quote_tokens) >= _QUOTE_TOKEN_OVERLAP_THRESHOLD
-
-
-def verify_quote_grounding(
-    extracted: ExtractedMedicalData,
-    source_text: str = "",
-    has_attachments: bool = False,
-) -> QuoteGroundingResult:
-    """Layer 2: Programmatic check that every extracted clinical fact is backed by a real source quote.
-
-    A fact is grounded when its source_quote is non-empty AND, for text-only input, the quote
-    actually appears in the submitted text. When images/PDFs/audio were attached, a quote may
-    come from those files (which cannot be string-matched here), so only the non-empty rule
-    applies and the independent Gemini auditor (Layer 3) cross-checks them.
-    """
-    total_facts = 0
-    grounded_count = 0
-    ungrounded: list[str] = []
-    check_against_text = bool(source_text.strip()) and not has_attachments
-
-    def _check(label: str, quote: str | None) -> None:
-        nonlocal total_facts, grounded_count
-        total_facts += 1
-        q = (quote or "").strip()
-        if len(q) < 2 or q.lower() in _PLACEHOLDER_QUOTES:
-            ungrounded.append(label)
-        elif check_against_text and not quote_appears_in_source(q, source_text):
-            ungrounded.append(f"{label} (quote not found in input)")
-        else:
-            grounded_count += 1
-
-    if extracted.chief_complaint.strip():
-        _check(f"Chief complaint: {extracted.chief_complaint}", extracted.chief_complaint_quote)
-
-    for m in extracted.medications:
-        _check(f"Medication: {m.name}", m.source_quote)
-    for a in extracted.allergies:
-        _check(f"Allergy: {a.substance}", a.source_quote)
-    for c in extracted.conditions:
-        _check(f"Condition: {c.name}", c.source_quote)
-    for v in extracted.vitals_and_labs:
-        _check(f"Vital/Lab: {v.name} {v.value}", v.source_quote)
-    for s in extracted.symptoms:
-        _check(f"Symptom: {s.description}", s.source_quote)
-
-    return QuoteGroundingResult(
-        passed=(len(ungrounded) == 0 and total_facts > 0),
-        grounded_count=grounded_count,
-        total_facts=total_facts,
-        ungrounded_items=ungrounded,
-    )
-
-
-def _extract_creatinine_value(extracted: ExtractedMedicalData, raw_text: str) -> float | None:
-    """Parse serum creatinine in mg/dL from vitals_and_labs or raw text."""
-    for item in extracted.vitals_and_labs:
-        if any(k in item.name.lower() for k in ("creatinine", "creat", "scr", "cr")):
-            m = re.search(r"(\d+(?:\.\d+)?)", item.value)
-            if m:
-                val = float(m.group(1))
-                if 0.2 <= val <= 30.0:
-                    return val
-    m = re.search(r"(?:creatinine|creat|s\.?\s*cr)[^0-9]{0,15}(\d+(?:\.\d+)?)", raw_text.lower())
-    if m:
-        val = float(m.group(1))
-        if 0.2 <= val <= 30.0:
-            return val
-    return None
-
-
-def _extract_bp_values(extracted: ExtractedMedicalData, raw_text: str) -> list[tuple[int, int, str]]:
-    """Extract (systolic, diastolic, evidence) tuples from vitals_and_labs and raw_text."""
-    results: list[tuple[int, int, str]] = []
-    seen: set[tuple[int, int]] = set()
-    for item in extracted.vitals_and_labs:
-        if any(k in item.name.lower() for k in ("bp", "blood pressure", "बीपी", "రక్తపోటు")):
-            m = re.search(r"(\d{2,3})\s*/\s*(\d{2,3})", item.value)
-            if m:
-                sbp, dbp = int(m.group(1)), int(m.group(2))
-                if (sbp, dbp) not in seen and 40 <= sbp <= 300 and 20 <= dbp <= 200:
-                    seen.add((sbp, dbp))
-                    results.append((sbp, dbp, f"BP {sbp}/{dbp} mmHg"))
-    for m in re.finditer(
-        r"(?:bp|blood pressure|बीपी|రక్తపోటు)[^0-9]{0,12}(\d{2,3})\s*/\s*(\d{2,3})", raw_text, re.IGNORECASE
-    ):
-        sbp, dbp = int(m.group(1)), int(m.group(2))
-        if (sbp, dbp) not in seen and 40 <= sbp <= 300 and 20 <= dbp <= 200:
-            seen.add((sbp, dbp))
-            results.append((sbp, dbp, f"BP {sbp}/{dbp} mmHg"))
-    return results
-
-
-def _extract_spo2_values(extracted: ExtractedMedicalData, raw_text: str) -> list[tuple[int, str]]:
-    results: list[tuple[int, str]] = []
-    seen: set[int] = set()
-    for item in extracted.vitals_and_labs:
-        if any(k in item.name.lower() for k in ("spo2", "oxygen", "o2 sat", "saturation")):
-            m = re.search(r"(\d{2,3})", item.value)
-            if m:
-                val = int(m.group(1))
-                if 40 <= val <= 100 and val not in seen:
-                    seen.add(val)
-                    results.append((val, f"SpO2 {val}%"))
-    for m in re.finditer(r"(?:spo2|sp02|o2\s*sat|oxygen)[^0-9]{0,10}(\d{2,3})\s*%?", raw_text, re.IGNORECASE):
-        val = int(m.group(1))
-        if 40 <= val <= 100 and val not in seen:
-            seen.add(val)
-            results.append((val, f"SpO2 {val}%"))
-    return results
-
-
-def _extract_temp_f(extracted: ExtractedMedicalData, raw_text: str) -> list[tuple[float, str]]:
-    results: list[tuple[float, str]] = []
-    for item in extracted.vitals_and_labs:
-        if any(k in item.name.lower() for k in ("temp", "fever", "temperature", "बुखार", "జ్వరం")):
-            m = re.search(r"(\d{2,3}(?:\.\d+)?)", item.value)
-            if m:
-                val = float(m.group(1))
-                unit = (item.unit or item.value).lower()
-                if "c" in unit and 35.0 <= val <= 44.0:
-                    val_f = val * 9.0 / 5.0 + 32.0
-                    results.append((val_f, f"Temp {val}°C ({val_f:.1f}°F)"))
-                elif 95.0 <= val <= 110.0:
-                    results.append((val, f"Temp {val:.1f}°F"))
-    return results
+from app.vitals import extract_bp_values, extract_creatinine_value, extract_spo2_values, extract_temp_f
 
 
 def _alert_text(lang: SupportedLanguage, key: str, **params: object) -> dict[str, str]:
@@ -563,7 +274,7 @@ def _rule_metformin_renal(ctx: _RuleContext) -> list[ClinicalAlert]:
     extracted = ctx.extracted
     raw_text = ctx.raw_text
     out: list[ClinicalAlert] = []
-    creatinine_val = _extract_creatinine_value(extracted, raw_text)
+    creatinine_val = extract_creatinine_value(extracted, raw_text)
     if "metformin" in all_generics and creatinine_val is not None and creatinine_val >= 1.5:
         out.append(
             ClinicalAlert(
@@ -777,7 +488,7 @@ def _flag_hypoxia(ctx: _RuleContext) -> list[ClinicalAlert]:
         r"ఊపిరి\s*ఆడటం\s*లేదు",
         r"oopiri\s*aadatam\s*ledu",
     ]
-    spo2_vals = _extract_spo2_values(extracted, raw_text)
+    spo2_vals = extract_spo2_values(extracted, raw_text)
     low_spo2 = [(v, ev) for v, ev in spo2_vals if v < 92]
     has_dyspnea = any(re.search(p, combined_l) for p in dyspnea_patterns)
     if low_spo2 or has_dyspnea:
@@ -801,7 +512,7 @@ def _flag_blood_pressure(ctx: _RuleContext) -> list[ClinicalAlert]:
     extracted = ctx.extracted
     raw_text = ctx.raw_text
     out: list[ClinicalAlert] = []
-    for sbp, dbp, ev in _extract_bp_values(extracted, raw_text):
+    for sbp, dbp, ev in extract_bp_values(extracted, raw_text):
         if sbp >= 180 or dbp >= 120:
             out.append(
                 ClinicalAlert(
@@ -829,7 +540,7 @@ def _flag_high_fever(ctx: _RuleContext) -> list[ClinicalAlert]:
     extracted = ctx.extracted
     raw_text = ctx.raw_text
     out: list[ClinicalAlert] = []
-    for temp_f, ev in _extract_temp_f(extracted, raw_text):
+    for temp_f, ev in extract_temp_f(extracted, raw_text):
         if temp_f >= 103.0:
             out.append(
                 ClinicalAlert(
@@ -903,3 +614,11 @@ def run_safety_engine(
         critical_count=critical_count,
         high_count=high_count,
     )
+
+
+__all__ = [
+    "normalize_medication_name",
+    "quote_appears_in_source",
+    "run_safety_engine",
+    "verify_quote_grounding",
+]

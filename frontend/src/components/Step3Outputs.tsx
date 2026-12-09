@@ -19,7 +19,7 @@ import type {
   ExtractedMedicalData,
   SupportedLanguage,
 } from "@/lib/types";
-import { AlertCard } from "./Step2Verify";
+import { AlertCard } from "./verify/badges";
 
 interface Step3OutputsProps {
   lang: SupportedLanguage;
